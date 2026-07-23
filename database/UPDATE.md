@@ -2,6 +2,26 @@
 
 ## 📋 Histórico de Atualizações
 
+### ✅ Atualização 014: Dívidas de Funcionários por Itens (21/07/2026)
+**Descrição:** Cria controle de dívidas de funcionários com itens detalhados (produto, quantidade e valor), incluindo fluxo de quitação no PDV e rastreio de usuário que registrou/quitou.
+
+**Tabelas criadas:**
+- `funcionario_dividas` - Cabeçalho da dívida (funcionário, status, observações, usuário de registro e quitação)
+- `funcionario_divida_itens` - Itens detalhados da dívida (produto, quantidade, preço e subtotal)
+
+**Como aplicar:**
+```bash
+mysql -u root -p BomboniereERP < database/014_dividas_funcionarios.sql
+```
+
+**Benefícios:**
+- ✅ Controle de mercadoria retirada por funcionário
+- ✅ Histórico com quantidade e valor por item
+- ✅ Quitação no PDV com lançamento automático no carrinho
+- ✅ Regra operacional: operador registra/quita, alteração/cancelamento somente admin
+
+---
+
 ### ✅ Atualização 013: Desconto Manual no PDV (23/05/2026)
 **Descrição:** Adiciona suporte para persistência de desconto manual no PDV em dois níveis (item e total), mantendo compatibilidade com o campo legado `desconto` da venda.
 

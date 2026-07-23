@@ -19,6 +19,20 @@ let descontoManual = {
     }
 };
 
+let funcionariosDividaLista = [];
+let dividasFuncionariosLista = [];
+let dividaEmQuitacao = null;
+
+function gerarAssinaturaCarrinho() {
+    return carrinho
+        .map((item) => `${item.codigo}|${Number(item.quantidade)}|${Number(item.preco).toFixed(2)}|${Number(obterSubtotalItem(item)).toFixed(2)}`)
+        .join('||');
+}
+
+function limparContextoDividaEmQuitacao() {
+    dividaEmQuitacao = null;
+}
+
 // Carregar histórico de fechamentos da API
 async function carregarHistoricoFechamentos() {
     try {
@@ -1389,10 +1403,37 @@ async function confirmarVenda(opcoes = {}) {
             troco: troco,
             operador: caixaData.operador || 'Sistema'
         };
+
+        const contextoDividaAtual = dividaEmQuitacao;
+        if (contextoDividaAtual?.id) {
+            const assinaturaAtualCarrinho = gerarAssinaturaCarrinho();
+            if (assinaturaAtualCarrinho === contextoDividaAtual.assinaturaCarrinho) {
+                try {
+                    const quitacaoResponse = await fetch(`${API_URL}/dividas-funcionarios/${contextoDividaAtual.id}/confirmar-pagamento`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ venda_id: result.vendaId })
+                    });
+
+                    const quitacaoResult = await quitacaoResponse.json();
+                    if (!quitacaoResponse.ok || !quitacaoResult.success) {
+                        throw new Error(quitacaoResult.message || 'Falha ao marcar dívida como paga');
+                    }
+
+                    mostrarNotificacao(`✅ Dívida de ${contextoDividaAtual.funcionarioNome || 'funcionário'} marcada como paga.`, 'success');
+                } catch (quitacaoError) {
+                    console.error('Erro ao confirmar quitação da dívida:', quitacaoError);
+                    mostrarNotificacao('Venda concluída, mas a dívida não foi marcada como paga. Verifique na lista.', 'error');
+                }
+            } else {
+                mostrarNotificacao('Venda concluída, mas a dívida não foi quitada automaticamente porque o carrinho foi alterado.', 'info');
+            }
+        }
         
         carrinho = [];
         pagamentos = [];
         resetarDescontosManuais();
+        limparContextoDividaEmQuitacao();
         atualizarCarrinho();
         fecharModal();
         
@@ -1541,9 +1582,416 @@ function cancelarVenda() {
         carrinho = [];
         pagamentos = []; // Limpar pagamentos ao cancelar venda
         resetarDescontosManuais();
+        limparContextoDividaEmQuitacao();
         atualizarCarrinho();
         mostrarNotificacao('Venda e pagamentos cancelados!', 'info');
         searchInput.focus();
+    }
+}
+
+// ==================== DÍVIDAS DE FUNCIONÁRIOS ====================
+
+async function carregarFuncionariosParaDivida() {
+    const response = await fetch(`${API_URL}/funcionarios?ativo=true`);
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Erro ao carregar funcionários');
+    }
+
+    funcionariosDividaLista = data.data || [];
+    const select = document.getElementById('dividaFuncionarioSelect');
+
+    if (!select) {
+        return;
+    }
+
+    const opcoes = ['<option value="">Selecione o funcionário</option>'];
+    for (const funcionario of funcionariosDividaLista) {
+        opcoes.push(`<option value="${funcionario.id}">${funcionario.nome}</option>`);
+    }
+
+    select.innerHTML = opcoes.join('');
+}
+
+function renderizarItensDividaDoCarrinho() {
+    const resumo = document.getElementById('resumoDividaFuncionario');
+    const lista = document.getElementById('listaItensDividaFuncionario');
+
+    if (!resumo || !lista) {
+        return;
+    }
+
+    const quantidadeTotal = carrinho.reduce((sum, item) => sum + Number(item.quantidade || 0), 0);
+    const total = calcularTotalCarrinho();
+    resumo.innerHTML = `<strong>Itens no carrinho:</strong> ${quantidadeTotal} • <strong>Total:</strong> R$ ${total.toFixed(2)}`;
+
+    if (carrinho.length === 0) {
+        lista.innerHTML = '<p style="text-align:center;color:#666;padding:18px;">Carrinho vazio.</p>';
+        return;
+    }
+
+    lista.innerHTML = carrinho.map((item) => `
+        <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #f0f0f0;">
+            <div>
+                <div style="font-weight:600;color:#333;">${item.nome}</div>
+                <div style="font-size:12px;color:#666;">Código: ${item.codigo || '-'}</div>
+            </div>
+            <div style="text-align:right;white-space:nowrap;">
+                <div>${item.quantidade} x R$ ${Number(item.preco).toFixed(2)}</div>
+                <div style="font-weight:700;">R$ ${obterSubtotalItem(item).toFixed(2)}</div>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function abrirRegistrarDividaFuncionario() {
+    if (!caixaAberto) {
+        mostrarNotificacao('⚠️ Caixa fechado! Abra o caixa antes de registrar dívida.', 'error');
+        return;
+    }
+
+    if (carrinho.length === 0) {
+        mostrarNotificacao('Adicione produtos no carrinho para registrar a dívida.', 'error');
+        return;
+    }
+
+    if (!serverOnline) {
+        await verificarConexao();
+        if (!serverOnline) {
+            mostrarNotificacao('Servidor offline!', 'error');
+            return;
+        }
+    }
+
+    try {
+        await carregarFuncionariosParaDivida();
+        document.getElementById('dividaFuncionarioObservacao').value = '';
+        renderizarItensDividaDoCarrinho();
+        abrirModal('registrarDividaFuncionarioModal');
+    } catch (error) {
+        console.error('Erro ao abrir registro de dívida:', error);
+        mostrarNotificacao(error.message || 'Erro ao carregar funcionários', 'error');
+    }
+}
+
+async function confirmarRegistroDividaFuncionario() {
+    if (carrinho.length === 0) {
+        mostrarNotificacao('Carrinho vazio. Nada para registrar.', 'error');
+        return;
+    }
+
+    const funcionarioId = Number(document.getElementById('dividaFuncionarioSelect')?.value || 0);
+    if (!funcionarioId) {
+        mostrarNotificacao('Selecione o funcionário.', 'error');
+        return;
+    }
+
+    const observacao = document.getElementById('dividaFuncionarioObservacao')?.value?.trim() || null;
+
+    const itens = carrinho.map((item) => ({
+        codigo_barras: item.codigo,
+        nome_produto: item.nome,
+        quantidade: Number(item.quantidade),
+        preco_unitario: Number(item.preco),
+        subtotal: Number(obterSubtotalItem(item))
+    }));
+
+    try {
+        const response = await fetch(`${API_URL}/dividas-funcionarios`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                funcionario_id: funcionarioId,
+                observacoes: observacao,
+                itens
+            })
+        });
+
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+            throw new Error(data.message || 'Erro ao registrar dívida');
+        }
+
+        carrinho = [];
+        pagamentos = [];
+        resetarDescontosManuais();
+        limparContextoDividaEmQuitacao();
+        atualizarCarrinho();
+        fecharModal('registrarDividaFuncionarioModal');
+        mostrarNotificacao('✅ Dívida registrada com sucesso!', 'success');
+    } catch (error) {
+        console.error('Erro ao registrar dívida:', error);
+        mostrarNotificacao(error.message || 'Erro ao registrar dívida', 'error');
+    }
+}
+
+async function carregarDividasFuncionariosPendentes() {
+    const status = document.getElementById('filtroStatusDividaFuncionario')?.value || 'pendente';
+    const lista = document.getElementById('listaDividasFuncionariosPendentes');
+    if (!lista) {
+        return;
+    }
+
+    lista.innerHTML = '<p style="text-align:center;color:#666;padding:20px;">Carregando dívidas...</p>';
+
+    const response = await fetch(`${API_URL}/dividas-funcionarios?status=${encodeURIComponent(status)}`);
+    const data = await response.json();
+
+    if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Erro ao carregar dívidas');
+    }
+
+    dividasFuncionariosLista = data.data || [];
+    preencherFiltroFuncionarioDividaFuncionario(dividasFuncionariosLista);
+    filtrarDividasFuncionariosPendentes();
+}
+
+function preencherFiltroFuncionarioDividaFuncionario(dividas) {
+    const select = document.getElementById('filtroFuncionarioIdDividaFuncionario');
+    if (!select) {
+        return;
+    }
+
+    const valorAtual = select.value || 'todos';
+    const funcionariosMap = new Map();
+
+    for (const divida of dividas) {
+        const id = Number(divida.funcionario_id);
+        if (Number.isFinite(id) && id > 0) {
+            funcionariosMap.set(id, divida.funcionario_nome || `Funcionário ${id}`);
+        }
+    }
+
+    const opcoes = ['<option value="todos">Todos os funcionários</option>'];
+    Array.from(funcionariosMap.entries())
+        .sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt-BR'))
+        .forEach(([id, nome]) => {
+            opcoes.push(`<option value="${id}">${nome}</option>`);
+        });
+
+    select.innerHTML = opcoes.join('');
+    if (valorAtual !== 'todos' && funcionariosMap.has(Number(valorAtual))) {
+        select.value = valorAtual;
+    } else {
+        select.value = 'todos';
+    }
+}
+
+function atualizarResumoDividasFuncionario(dados) {
+    const totalEl = document.getElementById('totalDividasFiltradas');
+    const qtdEl = document.getElementById('qtdDividasFiltradas');
+
+    const total = dados.reduce((sum, divida) => sum + Number(divida.total_valor || 0), 0);
+
+    if (totalEl) {
+        totalEl.textContent = `R$ ${total.toFixed(2)}`;
+    }
+
+    if (qtdEl) {
+        qtdEl.textContent = String(dados.length);
+    }
+}
+
+function filtrarDividasFuncionariosPendentes() {
+    const lista = document.getElementById('listaDividasFuncionariosPendentes');
+    if (!lista) {
+        return;
+    }
+
+    const termo = (document.getElementById('filtroBuscaDividaFuncionario')?.value || '').trim().toLowerCase();
+    const filtroFuncionario = document.getElementById('filtroFuncionarioIdDividaFuncionario')?.value || 'todos';
+    const usuario = getUsuarioLogado ? getUsuarioLogado() : null;
+    const isAdmin = usuario?.role === 'admin';
+
+    const dados = dividasFuncionariosLista.filter((divida) => {
+        if (termo && !String(divida.funcionario_nome || '').toLowerCase().includes(termo)) {
+            return false;
+        }
+
+        if (filtroFuncionario !== 'todos' && String(divida.funcionario_id || '') !== String(filtroFuncionario)) {
+            return false;
+        }
+
+        return true;
+    });
+
+    atualizarResumoDividasFuncionario(dados);
+
+    if (dados.length === 0) {
+        lista.innerHTML = '<p style="text-align:center;color:#666;padding:20px;">Nenhuma dívida encontrada.</p>';
+        return;
+    }
+
+    lista.innerHTML = dados.map((divida) => {
+        const dataRegistro = new Date(divida.data_registro).toLocaleString('pt-BR');
+        const badgeStatus = divida.status === 'pendente'
+            ? '<span style="background:#fff3cd;color:#856404;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;">Pendente</span>'
+            : divida.status === 'quitada'
+                ? '<span style="background:#d4edda;color:#155724;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;">Quitada</span>'
+                : '<span style="background:#f8d7da;color:#721c24;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;">Cancelada</span>';
+
+        return `
+            <div style="border:1px solid #e9ecef;border-radius:8px;padding:12px;margin-bottom:10px;background:#fff;">
+                <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                    <div>
+                        <div style="font-weight:700;color:#333;">👤 ${divida.funcionario_nome}</div>
+                        <div style="font-size:12px;color:#666;">Registro: ${dataRegistro}</div>
+                        <div style="font-size:12px;color:#666;">Por: ${divida.usuario_registro_nome || '-'}</div>
+                    </div>
+                    <div style="text-align:right;">
+                        ${badgeStatus}
+                        <div style="margin-top:6px;font-weight:700;color:#111;">R$ ${Number(divida.total_valor || 0).toFixed(2)}</div>
+                        <div style="font-size:12px;color:#666;">${Number(divida.total_itens || 0)} item(ns)</div>
+                    </div>
+                </div>
+                ${divida.observacoes ? `<div style="margin-top:8px;font-size:13px;color:#495057;">📝 ${divida.observacoes}</div>` : ''}
+                <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+                    <button class="btn btn-primary" onclick="detalharDividaFuncionario(${divida.id})">Ver Itens</button>
+                    ${divida.status === 'pendente' ? `<button class="btn btn-success" onclick="lancarDividaNoCarrinho(${divida.id})">Lançar no Carrinho</button>` : ''}
+                    ${isAdmin && divida.status === 'pendente' ? `<button class="btn btn-danger" onclick="cancelarDividaFuncionarioAdmin(${divida.id})">Cancelar Dívida</button>` : ''}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function abrirQuitarDividaFuncionario() {
+    if (!caixaAberto) {
+        mostrarNotificacao('⚠️ Caixa fechado! Abra o caixa antes de quitar dívida.', 'error');
+        return;
+    }
+
+    if (!serverOnline) {
+        await verificarConexao();
+        if (!serverOnline) {
+            mostrarNotificacao('Servidor offline!', 'error');
+            return;
+        }
+    }
+
+    abrirModal('quitarDividaFuncionarioModal');
+    document.getElementById('filtroBuscaDividaFuncionario').value = '';
+    const filtroFuncionario = document.getElementById('filtroFuncionarioIdDividaFuncionario');
+    if (filtroFuncionario) {
+        filtroFuncionario.value = 'todos';
+    }
+
+    try {
+        await carregarDividasFuncionariosPendentes();
+    } catch (error) {
+        console.error('Erro ao carregar dívidas:', error);
+        const lista = document.getElementById('listaDividasFuncionariosPendentes');
+        if (lista) {
+            lista.innerHTML = `<p style="text-align:center;color:#dc3545;padding:20px;">${error.message}</p>`;
+        }
+    }
+}
+
+async function detalharDividaFuncionario(dividaId) {
+    try {
+        const response = await fetch(`${API_URL}/dividas-funcionarios/${dividaId}`);
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+            throw new Error(data.message || 'Erro ao carregar detalhes da dívida');
+        }
+
+        const divida = data.data;
+        const linhas = (divida.itens || []).map((item) => {
+            const subtotal = Number(item.subtotal || 0);
+            return `• ${item.nome_produto} | ${item.quantidade} x R$ ${Number(item.preco_unitario).toFixed(2)} = R$ ${subtotal.toFixed(2)}`;
+        });
+
+        alert([
+            `Dívida #${divida.id} - ${divida.funcionario_nome}`,
+            '',
+            ...linhas
+        ].join('\n'));
+    } catch (error) {
+        console.error('Erro ao detalhar dívida:', error);
+        mostrarNotificacao(error.message || 'Erro ao carregar detalhes', 'error');
+    }
+}
+
+async function lancarDividaNoCarrinho(dividaId) {
+    if (carrinho.length > 0) {
+        mostrarNotificacao('Esvazie o carrinho antes de lançar uma dívida.', 'error');
+        return;
+    }
+
+    if (!confirm('Lançar os itens desta dívida no carrinho agora?')) {
+        return;
+    }
+
+    try {
+        const response = await fetch(`${API_URL}/dividas-funcionarios/${dividaId}/lancar-carrinho`, {
+            method: 'POST'
+        });
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+            throw new Error(data.message || 'Erro ao lançar dívida no carrinho');
+        }
+
+        carrinho = (data.data?.itens || []).map((item) => ({
+            codigo: item.codigo,
+            nome: item.nome,
+            quantidade: Number(item.quantidade),
+            preco: Number(item.preco),
+            subtotal_exato: Number(item.subtotal_exato),
+            desconto_percentual: 0,
+            preco_original: null,
+            promocao_ativa: false
+        }));
+
+        pagamentos = [];
+        resetarDescontosManuais();
+        dividaEmQuitacao = {
+            id: Number(data.data?.divida_id || dividaId),
+            funcionarioId: Number(data.data?.funcionario_id || 0),
+            funcionarioNome: data.data?.funcionario_nome || '',
+            assinaturaCarrinho: gerarAssinaturaCarrinho()
+        };
+        atualizarCarrinho();
+        fecharModal('quitarDividaFuncionarioModal');
+        mostrarNotificacao('✅ Itens lançados no carrinho. A dívida será quitada após finalizar a venda.', 'success');
+
+        setTimeout(() => {
+            finalizarVenda();
+        }, 200);
+    } catch (error) {
+        console.error('Erro ao lançar dívida no carrinho:', error);
+        mostrarNotificacao(error.message || 'Erro ao lançar dívida no carrinho', 'error');
+    }
+}
+
+async function cancelarDividaFuncionarioAdmin(dividaId) {
+    const usuario = getUsuarioLogado ? getUsuarioLogado() : null;
+    if (usuario?.role !== 'admin') {
+        mostrarNotificacao('Somente admin pode cancelar dívida registrada.', 'error');
+        return;
+    }
+
+    if (!confirm('Cancelar esta dívida pendente?')) {
+        return;
+    }
+
+    try {
+        const response = await fetch(`${API_URL}/dividas-funcionarios/${dividaId}`, {
+            method: 'DELETE'
+        });
+        const data = await response.json();
+
+        if (!response.ok || !data.success) {
+            throw new Error(data.message || 'Erro ao cancelar dívida');
+        }
+
+        mostrarNotificacao('Dívida cancelada com sucesso.', 'success');
+        await carregarDividasFuncionariosPendentes();
+    } catch (error) {
+        console.error('Erro ao cancelar dívida:', error);
+        mostrarNotificacao(error.message || 'Erro ao cancelar dívida', 'error');
     }
 }
 
@@ -1938,6 +2386,7 @@ async function editarVenda(vendaId) {
         carrinho = [];
         pagamentos = [];
         resetarDescontosManuais();
+        limparContextoDividaEmQuitacao();
         
         // Carregar itens no carrinho
         let primeiroIndiceComDescontoItem = null;

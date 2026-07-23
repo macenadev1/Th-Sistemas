@@ -1,0 +1,35 @@
+<!-- Modal de Registro de Dívida de Funcionário -->
+<div id="registrarDividaFuncionarioModal" class="modal">
+    <div class="modal-content" style="max-width: 760px;" onclick="event.stopPropagation()">
+        <div class="modal-header">
+            <h2>🧾 Registrar Dívida de Funcionário</h2>
+        </div>
+
+        <div style="padding: 16px; display: grid; gap: 14px;">
+            <div style="background: #fff8e1; border: 1px solid #ffe082; border-radius: 8px; padding: 10px 12px;">
+                <strong>Regras:</strong> o operador pode registrar e quitar dívidas. Alterar/cancelar é permitido somente para admin.
+            </div>
+
+            <div id="resumoDividaFuncionario" style="background: #f8f9fa; border-radius: 8px; padding: 12px;">
+                Itens no carrinho: 0
+            </div>
+
+            <div class="form-group">
+                <label for="dividaFuncionarioSelect" style="font-weight: 600;">Funcionário</label>
+                <select id="dividaFuncionarioSelect" style="width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #ddd;"></select>
+            </div>
+
+            <div class="form-group">
+                <label for="dividaFuncionarioObservacao" style="font-weight: 600;">Observação (opcional)</label>
+                <textarea id="dividaFuncionarioObservacao" rows="3" placeholder="Ex.: acerto dia 20" style="width: 100%; padding: 10px; border-radius: 6px; border: 1px solid #ddd;"></textarea>
+            </div>
+
+            <div id="listaItensDividaFuncionario" style="max-height: 240px; overflow-y: auto; border: 1px solid #eee; border-radius: 8px; padding: 10px;"></div>
+        </div>
+
+        <div class="modal-actions" style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px;">
+            <button type="button" class="btn btn-danger" onclick="fecharModal('registrarDividaFuncionarioModal')">Cancelar</button>
+            <button type="button" class="btn btn-warning" onclick="confirmarRegistroDividaFuncionario()">💾 Registrar Dívida</button>
+        </div>
+    </div>
+</div>

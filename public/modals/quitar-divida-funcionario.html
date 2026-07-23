@@ -1,0 +1,44 @@
+<!-- Modal de Quitação de Dívida de Funcionário -->
+<div id="quitarDividaFuncionarioModal" class="modal">
+    <div class="modal-content" style="max-width: 900px;" onclick="event.stopPropagation()">
+        <div class="modal-header">
+            <h2>💰 Quitar Dívida de Funcionário</h2>
+        </div>
+
+        <div style="padding: 16px; display: grid; gap: 12px;">
+            <div style="display: grid; grid-template-columns: 1fr 220px 220px; gap: 10px;">
+                <input id="filtroBuscaDividaFuncionario" type="text" placeholder="Buscar por nome do funcionário..." oninput="filtrarDividasFuncionariosPendentes()" style="padding: 10px; border: 1px solid #ddd; border-radius: 6px;">
+                <select id="filtroStatusDividaFuncionario" onchange="carregarDividasFuncionariosPendentes()" style="padding: 10px; border: 1px solid #ddd; border-radius: 6px;">
+                    <option value="pendente">Pendentes</option>
+                    <option value="todos">Todas</option>
+                </select>
+                <select id="filtroFuncionarioIdDividaFuncionario" onchange="filtrarDividasFuncionariosPendentes()" style="padding: 10px; border: 1px solid #ddd; border-radius: 6px;">
+                    <option value="todos">Todos os funcionários</option>
+                </select>
+            </div>
+
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px;">
+                <div style="background: #e8f5e9; border: 1px solid #c8e6c9; border-radius: 8px; padding: 10px;">
+                    <div style="font-size: 12px; color: #2e7d32; font-weight: 700;">TOTAL FILTRADO</div>
+                    <div id="totalDividasFiltradas" style="font-size: 20px; font-weight: 800; color: #1b5e20;">R$ 0,00</div>
+                </div>
+                <div style="background: #e3f2fd; border: 1px solid #bbdefb; border-radius: 8px; padding: 10px;">
+                    <div style="font-size: 12px; color: #1565c0; font-weight: 700;">QTD DÍVIDAS</div>
+                    <div id="qtdDividasFiltradas" style="font-size: 20px; font-weight: 800; color: #0d47a1;">0</div>
+                </div>
+            </div>
+
+            <div style="font-size: 13px; color: #666;">
+                Dica: para evitar mistura de vendas, lance uma dívida para o carrinho com o carrinho vazio.
+            </div>
+
+            <div id="listaDividasFuncionariosPendentes" style="max-height: 420px; overflow-y: auto; border: 1px solid #eee; border-radius: 8px; padding: 10px;">
+                <p style="text-align: center; color: #666; padding: 20px;">Carregando dívidas...</p>
+            </div>
+        </div>
+
+        <div class="modal-actions">
+            <button type="button" class="btn btn-primary" onclick="fecharModal('quitarDividaFuncionarioModal')" style="width: 100%;">Fechar</button>
+        </div>
+    </div>
+</div>

@@ -46,7 +46,9 @@
         'editar-conta-pagar',
         'estorno-conta-pagar',
         'configurar-saldo-inicial',
-        'projecao-financeira'
+        'projecao-financeira',
+        'registrar-divida-funcionario',
+        'quitar-divida-funcionario'
     ];
 
     /**

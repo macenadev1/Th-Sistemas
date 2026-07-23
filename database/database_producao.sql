@@ -19,6 +19,8 @@ DROP TABLE IF EXISTS fechamentos_caixa;
 DROP TABLE IF EXISTS formas_pagamento_venda;
 DROP TABLE IF EXISTS itens_venda;
 DROP TABLE IF EXISTS vendas;
+DROP TABLE IF EXISTS funcionario_divida_itens;
+DROP TABLE IF EXISTS funcionario_dividas;
 DROP TABLE IF EXISTS itens_folha_pagamento;
 DROP TABLE IF EXISTS folha_pagamento;
 DROP TABLE IF EXISTS funcionarios;
@@ -296,6 +298,42 @@ CREATE TABLE funcionarios (
     INDEX idx_nome (nome),
     INDEX idx_ativo (ativo),
     INDEX idx_data_admissao (data_admissao)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Tabela de dívidas por funcionário (itens retirados para pagamento posterior)
+CREATE TABLE funcionario_dividas (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    funcionario_id INT NOT NULL,
+    usuario_registro_id INT NOT NULL,
+    usuario_quitacao_id INT NULL,
+    status ENUM('pendente', 'quitada', 'cancelada') NOT NULL DEFAULT 'pendente',
+    observacoes TEXT,
+    data_registro TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    data_quitacao TIMESTAMP NULL,
+    data_atualizacao TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (funcionario_id) REFERENCES funcionarios(id) ON DELETE RESTRICT,
+    FOREIGN KEY (usuario_registro_id) REFERENCES usuarios(id) ON DELETE RESTRICT,
+    FOREIGN KEY (usuario_quitacao_id) REFERENCES usuarios(id) ON DELETE SET NULL,
+    INDEX idx_funcionario_status (funcionario_id, status),
+    INDEX idx_status_data_registro (status, data_registro),
+    INDEX idx_usuario_registro (usuario_registro_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Itens de cada dívida de funcionário
+CREATE TABLE funcionario_divida_itens (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    divida_id INT NOT NULL,
+    produto_id INT NULL,
+    codigo_barras VARCHAR(100) NULL,
+    nome_produto VARCHAR(255) NOT NULL,
+    quantidade INT NOT NULL,
+    preco_unitario DECIMAL(10, 2) NOT NULL,
+    subtotal DECIMAL(10, 2) NOT NULL,
+    data_criacao TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (divida_id) REFERENCES funcionario_dividas(id) ON DELETE CASCADE,
+    FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL,
+    INDEX idx_divida_id (divida_id),
+    INDEX idx_codigo_barras (codigo_barras)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Tabela de folha de pagamento mensal

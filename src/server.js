@@ -30,6 +30,7 @@ const financeiroRoutes = require('./routes/financeiro');
 const projecaoRoutes   = require('./routes/projecao');
 const funcionariosRoutes = require('./routes/funcionarios');
 const folhaPagamentoRoutes = require('./routes/folha-pagamento');
+const dividasFuncionariosRoutes = require('./routes/dividas-funcionarios');
 
 // Usar rotas
 app.use('/api/auth', authRoutes);
@@ -44,6 +45,7 @@ app.use('/api/contas-pagar', financeiroRoutes);
 app.use('/api/projecao',    projecaoRoutes);
 app.use('/api/funcionarios', funcionariosRoutes);
 app.use('/api/folha-pagamento', folhaPagamentoRoutes);
+app.use('/api/dividas-funcionarios', dividasFuncionariosRoutes);
 
 // Rota principal
 app.get('/', (req, res) => {
