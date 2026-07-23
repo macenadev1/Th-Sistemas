@@ -1756,6 +1756,7 @@ async function verDetalhesVendaERP(id) {
         if (!response.ok) throw new Error('Erro ao carregar detalhes');
         
         const dados = await response.json();
+        const operadorVenda = dados.venda.operador_nome || 'Nao informado';
         
         // Criar modal simples para mostrar detalhes
         let detalhesHTML = `
@@ -1764,6 +1765,7 @@ async function verDetalhesVendaERP(id) {
                 
                 <div style="margin-bottom: 20px; padding: 15px; background: #f8f9fa; border-radius: 8px;">
                     <strong>Data:</strong> ${new Date(dados.venda.data_venda.replace(' ', 'T')).toLocaleString('pt-BR')}<br>
+                    <strong>Operador:</strong> ${operadorVenda}<br>
                     <strong>Itens:</strong> ${dados.venda.quantidade_itens}<br>
                     <strong>Total:</strong> R$ ${parseFloat(dados.venda.total).toFixed(2)}
                 </div>

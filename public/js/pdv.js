@@ -1778,14 +1778,31 @@ function preencherFiltroFuncionarioDividaFuncionario(dividas) {
     }
 }
 
-function atualizarResumoDividasFuncionario(dados) {
+function operadorPodeVerValorDivida(divida, usuarioLogado, isAdmin) {
+    // O backend já retorna apenas dívidas autorizadas para o operador logado.
+    return true;
+}
+
+function atualizarResumoDividasFuncionario(dados, usuarioLogado, isAdmin) {
     const totalEl = document.getElementById('totalDividasFiltradas');
     const qtdEl = document.getElementById('qtdDividasFiltradas');
 
-    const total = dados.reduce((sum, divida) => sum + Number(divida.total_valor || 0), 0);
+    const possuiValorNaoAutorizado = dados.some((divida) => !operadorPodeVerValorDivida(divida, usuarioLogado, isAdmin));
+    const total = dados.reduce((sum, divida) => {
+        if (!operadorPodeVerValorDivida(divida, usuarioLogado, isAdmin)) {
+            return sum;
+        }
+        return sum + Number(divida.total_valor || 0);
+    }, 0);
 
     if (totalEl) {
-        totalEl.textContent = `R$ ${total.toFixed(2)}`;
+        if (!isAdmin && possuiValorNaoAutorizado) {
+            totalEl.textContent = 'R$ *****';
+            totalEl.title = 'Total oculto por conter dívidas de outros operadores';
+        } else {
+            totalEl.textContent = `R$ ${total.toFixed(2)}`;
+            totalEl.title = '';
+        }
     }
 
     if (qtdEl) {
@@ -1816,7 +1833,7 @@ function filtrarDividasFuncionariosPendentes() {
         return true;
     });
 
-    atualizarResumoDividasFuncionario(dados);
+    atualizarResumoDividasFuncionario(dados, usuario, isAdmin);
 
     if (dados.length === 0) {
         lista.innerHTML = '<p style="text-align:center;color:#666;padding:20px;">Nenhuma dívida encontrada.</p>';
@@ -1824,12 +1841,17 @@ function filtrarDividasFuncionariosPendentes() {
     }
 
     lista.innerHTML = dados.map((divida) => {
+        const podeVerValor = operadorPodeVerValorDivida(divida, usuario, isAdmin);
         const dataRegistro = new Date(divida.data_registro).toLocaleString('pt-BR');
         const badgeStatus = divida.status === 'pendente'
             ? '<span style="background:#fff3cd;color:#856404;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;">Pendente</span>'
             : divida.status === 'quitada'
                 ? '<span style="background:#d4edda;color:#155724;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;">Quitada</span>'
                 : '<span style="background:#f8d7da;color:#721c24;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:700;">Cancelada</span>';
+
+        const valorRender = podeVerValor
+            ? `R$ ${Number(divida.total_valor || 0).toFixed(2)}`
+            : 'R$ *****';
 
         return `
             <div style="border:1px solid #e9ecef;border-radius:8px;padding:12px;margin-bottom:10px;background:#fff;">
@@ -1841,7 +1863,7 @@ function filtrarDividasFuncionariosPendentes() {
                     </div>
                     <div style="text-align:right;">
                         ${badgeStatus}
-                        <div style="margin-top:6px;font-weight:700;color:#111;">R$ ${Number(divida.total_valor || 0).toFixed(2)}</div>
+                        <div style="margin-top:6px;font-weight:700;color:#111;" title="${podeVerValor ? '' : 'Valor oculto para operador'}">${valorRender}</div>
                         <div style="font-size:12px;color:#666;">${Number(divida.total_itens || 0)} item(ns)</div>
                     </div>
                 </div>
@@ -1854,6 +1876,22 @@ function filtrarDividasFuncionariosPendentes() {
             </div>
         `;
     }).join('');
+}
+
+function usuarioPodeAcessarERP() {
+    const usuario = getUsuarioLogado ? getUsuarioLogado() : null;
+    return usuario?.role === 'admin';
+}
+
+function ajustarAcessoERPNoPDV() {
+    const botaoERP = document.getElementById('btnMenuERP');
+    if (!botaoERP) {
+        return;
+    }
+
+    if (!usuarioPodeAcessarERP()) {
+        botaoERP.style.display = 'none';
+    }
 }
 
 async function abrirQuitarDividaFuncionario() {
@@ -1898,8 +1936,14 @@ async function detalharDividaFuncionario(dividaId) {
         }
 
         const divida = data.data;
+        const usuario = getUsuarioLogado ? getUsuarioLogado() : null;
+        const isAdmin = usuario?.role === 'admin';
+        const podeVerValor = operadorPodeVerValorDivida(divida, usuario, isAdmin);
         const linhas = (divida.itens || []).map((item) => {
             const subtotal = Number(item.subtotal || 0);
+            if (!podeVerValor) {
+                return `• ${item.nome_produto} | ${item.quantidade} x R$ ***** = R$ *****`;
+            }
             return `• ${item.nome_produto} | ${item.quantidade} x R$ ${Number(item.preco_unitario).toFixed(2)} = R$ ${subtotal.toFixed(2)}`;
         });
 
@@ -2155,13 +2199,6 @@ async function renderizarVendas(vendas) {
                 </div>
                 ${formasPagamentoHtml}
                 <div style="display: flex; gap: 10px; margin-top: 15px; padding-top: 10px; border-top: 1px solid #ddd;">
-                    <button onclick="event.stopPropagation(); editarVenda(${venda.id})" 
-                        style="flex: 1; background: #007bff; color: white; border: none; padding: 10px 16px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: bold; transition: all 0.2s;"
-                        onmouseover="this.style.background='#0056b3'" 
-                        onmouseout="this.style.background='#007bff'"
-                        title="Editar venda">
-                        ✏️ Editar Venda
-                    </button>
                     <button onclick="event.stopPropagation(); confirmarExclusaoVenda(${venda.id})" 
                         style="flex: 1; background: #dc3545; color: white; border: none; padding: 10px 16px; border-radius: 6px; cursor: pointer; font-size: 14px; font-weight: bold; transition: all 0.2s;"
                         onmouseover="this.style.background='#c82333'" 
@@ -2194,10 +2231,9 @@ document.addEventListener('keydown', function(e) {
             return;
         }
     }
-    
-    // Atalhos para formas de pagamento (quando modal de forma de pagamento está aberto)
+
+    // Atalhos para formas de pagamento
     const modalFormaPagamento = document.getElementById('formaPagamentoModal');
-    
     if (modalFormaPagamento && modalFormaPagamento.classList.contains('active')) {
         if (e.key === '1') {
             e.preventDefault();
@@ -2229,55 +2265,60 @@ document.addEventListener('keydown', function(e) {
     if (e.key === 'F1') {
         e.preventDefault();
         abrirModal('ajudaModal');
+        return;
     }
     if (e.key === 'F2') {
         e.preventDefault();
         finalizarVenda();
+        return;
     }
     if (e.key === 'F3') {
         e.preventDefault();
         cancelarVenda();
+        return;
     }
     if (e.key === 'F4') {
         e.preventDefault();
         abrirCadastro();
+        return;
     }
     if (e.key === 'F5') {
         e.preventDefault();
         abrirHistorico();
+        return;
     }
     if (e.key === 'F6') {
         e.preventDefault();
         abrirGerenciarProdutos();
+        return;
     }
-    
-    // F7 para gerenciar caixa
     if (e.key === 'F7') {
         e.preventDefault();
         abrirMenuCaixa();
+        return;
     }
-    
-    // F8 para configurações
     if (e.key === 'F8') {
         e.preventDefault();
         abrirConfiguracoes();
+        return;
     }
-    
-    // F9 para buscar por nome
     if (e.key === 'F9') {
         e.preventDefault();
         abrirBuscaPorNome();
+        return;
     }
-    
-    // F10 para abrir Menu ERP em nova aba
     if (e.key === 'F10') {
         e.preventDefault();
+        if (!usuarioPodeAcessarERP()) {
+            mostrarNotificacao('Acesso ao ERP permitido somente para administrador.', 'error');
+            return;
+        }
         window.open('erp.html', '_blank');
+        return;
     }
-    
+
     // Atalho Delete para remover último item do carrinho
     if (e.key === 'Delete') {
-        // Só funciona se não houver modal aberto
         const modalAberto = document.querySelector('.modal.active');
         const elementoFocado = document.activeElement;
         const focoEmCampo = elementoFocado && (
@@ -2292,27 +2333,25 @@ document.addEventListener('keydown', function(e) {
             return;
         }
     }
-    
-    // Atalho ESC para fechar modals (verifica qual está aberto)
+
+    // Atalho ESC para fechar modals (prioridade do mais recente)
     if (e.key === 'Escape') {
         e.preventDefault();
-        
-        // Verificar qual modal está aberto e fechar apenas ele
+
         const modalAjuda = document.getElementById('ajudaModal');
-        const modalConfirmacao = document.getElementById('confirmacaoVendaModal');
-        const modalFormaPagamento = document.getElementById('formaPagamentoModal');
+        const modalConfirmacaoVenda = document.getElementById('confirmacaoVendaModal');
+        const modalFormaPg = document.getElementById('formaPagamentoModal');
         const modalFinalizacao = document.getElementById('finalizacaoModal');
-        
-        // Fecha modals na ordem de prioridade (o mais recente primeiro)
+
         if (modalAjuda && modalAjuda.classList.contains('active')) {
             fecharModal('ajudaModal');
             return;
         }
-        if (modalConfirmacao && modalConfirmacao.classList.contains('active')) {
+        if (modalConfirmacaoVenda && modalConfirmacaoVenda.classList.contains('active')) {
             cancelarConfirmacaoVenda();
             return;
         }
-        if (modalFormaPagamento && modalFormaPagamento.classList.contains('active')) {
+        if (modalFormaPg && modalFormaPg.classList.contains('active')) {
             fecharModalFormaPagamento();
             return;
         }
@@ -2320,25 +2359,21 @@ document.addEventListener('keydown', function(e) {
             fecharModal('finalizacaoModal');
             return;
         }
-        
-        // Verificar se há modal aninhado aberto (fechar apenas ele)
-        // Prioridade: nível 2 > nível 1 > principal
+
         const modaisNivel2 = document.querySelectorAll('.modal-nested-level-2.active');
         if (modaisNivel2.length > 0) {
             const ultimoNivel2 = modaisNivel2[modaisNivel2.length - 1];
             fecharModal(ultimoNivel2.id);
             return;
         }
-        
+
         const modaisAninhados = document.querySelectorAll('.modal-nested.active');
         if (modaisAninhados.length > 0) {
-            // Pegar o último modal aninhado (o que está por cima)
             const ultimoAninhado = modaisAninhados[modaisAninhados.length - 1];
             fecharModal(ultimoAninhado.id);
             return;
         }
-        
-        // Se não há modal aninhado, fecha o último modal principal aberto
+
         const modaisPrincipais = document.querySelectorAll('.modal.active:not(.modal-nested)');
         if (modaisPrincipais.length > 0) {
             const ultimoPrincipal = modaisPrincipais[modaisPrincipais.length - 1];
@@ -2358,93 +2393,8 @@ setInterval(() => {
 // ==================== EDIÇÃO E EXCLUSÃO DE VENDAS ====================
 
 async function editarVenda(vendaId) {
-    if (!caixaAberto) {
-        mostrarNotificacao('⚠️ Caixa fechado! Não é possível editar vendas com o caixa fechado.', 'error');
-        return;
-    }
-
-    try {
-        // Buscar detalhes da venda
-        const response = await fetch(`${API_URL}/vendas/${vendaId}`);
-        if (!response.ok) throw new Error('Erro ao carregar venda');
-        
-        const dados = await response.json();
-        
-        // Confirmar edição
-        const confirma = confirm(
-            `📝 EDITAR VENDA #${vendaId}\n\n` +
-            `Ao editar esta venda:\n` +
-            `• O estoque dos produtos será revertido\n` +
-            `• Uma nova venda será criada\n` +
-            `• A venda original será cancelada\n\n` +
-            `Deseja continuar?`
-        );
-        
-        if (!confirma) return;
-        
-        // Limpar carrinho atual
-        carrinho = [];
-        pagamentos = [];
-        resetarDescontosManuais();
-        limparContextoDividaEmQuitacao();
-        
-        // Carregar itens no carrinho
-        let primeiroIndiceComDescontoItem = null;
-        for (const item of dados.itens) {
-            const subtotalBruto = Number.parseFloat(item.subtotal_bruto);
-            carrinho.push({
-                codigo: item.codigo_barras,
-                nome: item.nome_produto,
-                preco: parseFloat(item.preco_unitario),
-                quantidade: parseInt(item.quantidade),
-                subtotal_exato: Number.isFinite(subtotalBruto) ? subtotalBruto : undefined,
-                preco_original: null,
-                desconto_percentual: 0
-            });
-
-            if (primeiroIndiceComDescontoItem === null && Number(item.desconto_manual_aplicado) > 0) {
-                primeiroIndiceComDescontoItem = carrinho.length - 1;
-                descontoManual.item.indice = primeiroIndiceComDescontoItem;
-                descontoManual.item.tipo = item.desconto_manual_tipo || 'valor';
-                descontoManual.item.valor = Number(item.desconto_manual_valor) || 0;
-            }
-        }
-
-        if (dados.venda && Number(dados.venda.desconto_manual_total_aplicado) > 0) {
-            descontoManual.total.tipo = dados.venda.desconto_manual_total_tipo || 'valor';
-            descontoManual.total.valor = Number(dados.venda.desconto_manual_total_valor) || 0;
-        }
-
-        if (primeiroIndiceComDescontoItem !== null) {
-            const quantidadeItensComDesconto = dados.itens.filter((item) => Number(item.desconto_manual_aplicado) > 0).length;
-            if (quantidadeItensComDesconto > 1) {
-                mostrarNotificacao('Venda possui desconto manual em mais de um item; apenas o primeiro foi carregado para ajuste.', 'info');
-            }
-        }
-        
-        // Carregar formas de pagamento
-        if (dados.formas_pagamento && dados.formas_pagamento.length > 0) {
-            pagamentos = dados.formas_pagamento.map(fp => ({
-                forma: fp.forma_pagamento,
-                valor: parseFloat(fp.valor)
-            }));
-        }
-        
-        atualizarCarrinho();
-        
-        // Fechar histórico e abrir finalização
-        fecharModal('historicoModal');
-        
-        // Aguardar um pouco e abrir finalização
-        setTimeout(() => {
-            finalizarVenda();
-            mostrarNotificacao('✏️ Venda carregada para edição. Revise os itens e finalize.', 'info');
-        }, 300);
-        
-    } catch (error) {
-        console.error('Erro ao editar venda:', error);
-        mostrarNotificacao('❌ Erro ao carregar venda para edição', 'error');
-    }
+    console.warn('Edição de vendas desabilitada por segurança operacional.', vendaId);
+    mostrarNotificacao('⚠️ Edição de venda desabilitada por segurança operacional.', 'error');
 }
 
 async function confirmarExclusaoVenda(vendaId) {
@@ -2543,6 +2493,8 @@ Promise.all([
 ]).then(() => {
     atualizarStatusCaixa();
 });
+
+ajustarAcessoERPNoPDV();
 
 // ========================================
 // BUSCA DE PRODUTOS POR NOME

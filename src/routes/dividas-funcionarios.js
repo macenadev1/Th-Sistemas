@@ -48,10 +48,30 @@ function normalizarItensDivida(itens = []) {
     });
 }
 
+async function obterFuncionarioVinculadoId(executor, usuario) {
+    if (usuario?.role === 'admin') {
+        return null;
+    }
+
+    const [funcionarios] = await executor.query(
+        'SELECT id FROM funcionarios WHERE usuario_id = ? AND ativo = TRUE LIMIT 1',
+        [usuario.id]
+    );
+
+    if (funcionarios.length === 0) {
+        const error = new Error('Operador sem vínculo ativo com funcionário. Procure um administrador.');
+        error.statusCode = 403;
+        throw error;
+    }
+
+    return Number(funcionarios[0].id);
+}
+
 router.get('/', requireAuth, async (req, res) => {
     try {
         const pool = getPool();
         const { status = 'pendente', funcionario_id } = req.query;
+        const funcionarioVinculadoId = await obterFuncionarioVinculadoId(pool, req.usuario);
 
         let where = 'WHERE 1=1';
         const params = [];
@@ -61,7 +81,10 @@ router.get('/', requireAuth, async (req, res) => {
             params.push(status);
         }
 
-        if (funcionario_id) {
+        if (funcionarioVinculadoId) {
+            where += ' AND d.funcionario_id = ?';
+            params.push(funcionarioVinculadoId);
+        } else if (funcionario_id) {
             where += ' AND d.funcionario_id = ?';
             params.push(funcionario_id);
         }
@@ -103,6 +126,9 @@ router.get('/', requireAuth, async (req, res) => {
         res.json({ success: true, data: rows });
     } catch (error) {
         console.error('Erro ao listar dívidas de funcionários:', error);
+        if (error.statusCode) {
+            return res.status(error.statusCode).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: 'Erro ao listar dívidas de funcionários' });
     }
 });
@@ -110,6 +136,9 @@ router.get('/', requireAuth, async (req, res) => {
 router.get('/:id', requireAuth, async (req, res) => {
     try {
         const pool = getPool();
+        const funcionarioVinculadoId = await obterFuncionarioVinculadoId(pool, req.usuario);
+        const whereEscopo = funcionarioVinculadoId ? ' AND d.funcionario_id = ?' : '';
+        const params = funcionarioVinculadoId ? [req.params.id, funcionarioVinculadoId] : [req.params.id];
 
         const [dividas] = await pool.query(
             `SELECT
@@ -121,8 +150,8 @@ router.get('/:id', requireAuth, async (req, res) => {
              INNER JOIN funcionarios f ON f.id = d.funcionario_id
              LEFT JOIN usuarios u ON u.id = d.usuario_registro_id
              LEFT JOIN usuarios uq ON uq.id = d.usuario_quitacao_id
-             WHERE d.id = ?`,
-            [req.params.id]
+             WHERE d.id = ?${whereEscopo}`,
+            params
         );
 
         if (dividas.length === 0) {
@@ -154,6 +183,9 @@ router.get('/:id', requireAuth, async (req, res) => {
         });
     } catch (error) {
         console.error('Erro ao buscar dívida de funcionário:', error);
+        if (error.statusCode) {
+            return res.status(error.statusCode).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: 'Erro ao buscar dívida de funcionário' });
     }
 });
@@ -239,13 +271,17 @@ router.post('/:id/lancar-carrinho', requireAuth, async (req, res) => {
     const connection = await pool.getConnection();
 
     try {
+        const funcionarioVinculadoId = await obterFuncionarioVinculadoId(connection, req.usuario);
+        const whereEscopo = funcionarioVinculadoId ? ' AND d.funcionario_id = ?' : '';
+        const params = funcionarioVinculadoId ? [req.params.id, funcionarioVinculadoId] : [req.params.id];
+
         const [dividas] = await connection.query(
             `SELECT d.id, d.status, d.funcionario_id, f.nome AS funcionario_nome
              FROM funcionario_dividas d
              INNER JOIN funcionarios f ON f.id = d.funcionario_id
-             WHERE d.id = ?
+             WHERE d.id = ?${whereEscopo}
              FOR UPDATE`,
-            [req.params.id]
+            params
         );
 
         if (dividas.length === 0) {
@@ -293,6 +329,9 @@ router.post('/:id/lancar-carrinho', requireAuth, async (req, res) => {
         });
     } catch (error) {
         console.error('Erro ao lançar dívida no carrinho:', error);
+        if (error.statusCode) {
+            return res.status(error.statusCode).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: 'Erro ao lançar dívida no carrinho' });
     } finally {
         connection.release();
@@ -305,15 +344,18 @@ router.post('/:id/confirmar-pagamento', requireAuth, async (req, res) => {
 
     try {
         const vendaId = Number(req.body?.venda_id || 0);
+        const funcionarioVinculadoId = await obterFuncionarioVinculadoId(connection, req.usuario);
+        const whereEscopo = funcionarioVinculadoId ? ' AND funcionario_id = ?' : '';
+        const params = funcionarioVinculadoId ? [req.params.id, funcionarioVinculadoId] : [req.params.id];
 
         await connection.beginTransaction();
 
         const [dividas] = await connection.query(
             `SELECT id, status
              FROM funcionario_dividas
-             WHERE id = ?
+             WHERE id = ?${whereEscopo}
              FOR UPDATE`,
-            [req.params.id]
+            params
         );
 
         if (dividas.length === 0) {
@@ -360,6 +402,9 @@ router.post('/:id/confirmar-pagamento', requireAuth, async (req, res) => {
     } catch (error) {
         await connection.rollback();
         console.error('Erro ao confirmar pagamento da dívida:', error);
+        if (error.statusCode) {
+            return res.status(error.statusCode).json({ success: false, message: error.message });
+        }
         res.status(500).json({ success: false, message: 'Erro ao confirmar pagamento da dívida' });
     } finally {
         connection.release();

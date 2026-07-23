@@ -589,6 +589,22 @@
         let serverOnline = false;
     </script>
     <script src="js/auth.js"></script>
+    <script>
+        document.addEventListener('DOMContentLoaded', async () => {
+            const autenticado = await verificarAutenticacao();
+            if (!autenticado) {
+                return;
+            }
+
+            const usuario = getUsuarioLogado ? getUsuarioLogado() : null;
+            if (usuario?.role !== 'admin') {
+                mostrarNotificacao('Acesso ao ERP permitido somente para administrador.', 'error');
+                setTimeout(() => {
+                    window.location.href = '/';
+                }, 300);
+            }
+        });
+    </script>
     <script src="js/modal-loader.js"></script>
     <script src="js/utils.js"></script>
     <script src="js/modal-handler.js"></script>

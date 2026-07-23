@@ -289,13 +289,17 @@ CREATE TABLE movimentacoes_caixa (
 CREATE TABLE funcionarios (
     id INT AUTO_INCREMENT PRIMARY KEY,
     nome VARCHAR(255) NOT NULL,
+    usuario_id INT NULL,
     data_admissao DATE NOT NULL,
     salario_base DECIMAL(10, 2) NOT NULL,
     observacoes TEXT,
     ativo BOOLEAN DEFAULT TRUE,
     data_criacao TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     data_atualizacao TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (usuario_id) REFERENCES usuarios(id) ON DELETE SET NULL,
+    UNIQUE KEY uk_funcionarios_usuario_id (usuario_id),
     INDEX idx_nome (nome),
+    INDEX idx_usuario_id (usuario_id),
     INDEX idx_ativo (ativo),
     INDEX idx_data_admissao (data_admissao)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

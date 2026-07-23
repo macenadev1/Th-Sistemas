@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool } = require('../config/database');
+const { requireAuth } = require('./auth');
 
 const TOLERANCIA_FECHAMENTO = 0.01;
 
@@ -174,7 +175,7 @@ function validarPagamentosVenda(formasPagamentoPayload, total, valorPago, trocoI
 }
 
 // Finalizar venda
-router.post('/', async (req, res) => {
+router.post('/', requireAuth, async (req, res) => {
     const pool = getPool();
     const connection = await pool.getConnection();
     
@@ -199,6 +200,7 @@ router.post('/', async (req, res) => {
         const pagamentoNormalizado = validarPagamentosVenda(formas_pagamento, total, valorPago, trocoInformado);
         const formasPagamento = pagamentoNormalizado.formasPagamento;
         const troco = pagamentoNormalizado.trocoCalculado;
+        const usuarioId = req.usuario?.id || null;
         
         if (!itens || itens.length === 0) {
             throw new Error('Carrinho vazio');
@@ -207,11 +209,12 @@ router.post('/', async (req, res) => {
         // Inserir venda
         const [vendaResult] = await connection.query(
             `INSERT INTO vendas (
-                total, valor_pago, troco, quantidade_itens, desconto, subtotal_bruto,
+                usuario_id, total, valor_pago, troco, quantidade_itens, desconto, subtotal_bruto,
                 desconto_manual_total_tipo, desconto_manual_total_valor,
                 desconto_manual_total_aplicado, desconto_manual_itens_aplicado
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
+                usuarioId,
                 total,
                 valorPago,
                 troco,
@@ -323,7 +326,7 @@ router.post('/', async (req, res) => {
 // Listar vendas (apenas não canceladas por padrão)
 // IMPORTANTE: Por padrão exclui vendas canceladas para garantir integridade dos relatórios
 // Use ?incluir_canceladas=true para auditorias
-router.get('/', async (req, res) => {
+router.get('/', requireAuth, async (req, res) => {
     try {
         const pool = getPool();
         const incluirCanceladas = req.query.incluir_canceladas === 'true';
@@ -331,7 +334,14 @@ router.get('/', async (req, res) => {
         const whereClause = incluirCanceladas ? '' : 'WHERE cancelado = FALSE';
         
         const [rows] = await pool.query(
-            `SELECT * FROM vendas ${whereClause} ORDER BY data_venda DESC LIMIT 1000`
+            `SELECT
+                v.*,
+                u.nome AS operador_nome
+             FROM vendas v
+             LEFT JOIN usuarios u ON u.id = v.usuario_id
+             ${whereClause}
+             ORDER BY v.data_venda DESC
+             LIMIT 1000`
         );
         
         res.json({
@@ -347,7 +357,7 @@ router.get('/', async (req, res) => {
 });
 
 // Relatorio de vendas com itens/formas em lote
-router.get('/relatorio', async (req, res) => {
+router.get('/relatorio', requireAuth, async (req, res) => {
     try {
         const pool = getPool();
         const { data_inicial, data_final, forma_pagamento } = req.query;
@@ -369,8 +379,11 @@ router.get('/relatorio', async (req, res) => {
         }
 
         const [vendas] = await pool.query(
-            `SELECT DISTINCT v.*
+                        `SELECT DISTINCT
+                                v.*,
+                                u.nome AS operador_nome
              FROM vendas v
+                         LEFT JOIN usuarios u ON u.id = v.usuario_id
              LEFT JOIN formas_pagamento_venda fp ON fp.venda_id = v.id
              WHERE v.cancelado = FALSE
                AND DATE(v.data_venda) BETWEEN ? AND ?
@@ -425,12 +438,19 @@ router.get('/relatorio', async (req, res) => {
 });
 
 // Detalhes de uma venda
-router.get('/:id', async (req, res) => {
+router.get('/:id', requireAuth, async (req, res) => {
     try {
         const pool = getPool();
         
         const [venda] = await pool.query(
-            'SELECT * FROM vendas WHERE id = ?',
+            `SELECT
+                v.*,
+                u.nome AS operador_nome,
+                uc.nome AS operador_cancelamento_nome
+             FROM vendas v
+             LEFT JOIN usuarios u ON u.id = v.usuario_id
+             LEFT JOIN usuarios uc ON uc.id = v.usuario_cancelamento_id
+             WHERE v.id = ?`,
             [req.params.id]
         );
         
@@ -580,7 +600,7 @@ router.get('/stats/formas-pagamento', async (req, res) => {
 });
 
 // Cancelar/Excluir venda (marca como cancelada e reverte estoque)
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requireAuth, async (req, res) => {
     const pool = getPool();
     const connection = await pool.getConnection();
     
@@ -647,7 +667,7 @@ router.delete('/:id', async (req, res) => {
                  motivo_cancelamento = ?,
                  usuario_cancelamento_id = ?
              WHERE id = ?`,
-            [motivo || 'Cancelamento via sistema', req.body.usuario_id || null, vendaId]
+            [motivo || 'Cancelamento via sistema', req.usuario?.id || null, vendaId]
         );
         
         await connection.commit();
@@ -684,7 +704,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // Editar venda (criar nova venda e cancelar a antiga)
-router.put('/:id', async (req, res) => {
+router.put('/:id', requireAuth, async (req, res) => {
     const pool = getPool();
     const connection = await pool.getConnection();
     
@@ -767,11 +787,12 @@ router.put('/:id', async (req, res) => {
         // 2. CRIAR NOVA VENDA
         const [novaVendaResult] = await connection.query(
             `INSERT INTO vendas (
-                total, valor_pago, troco, quantidade_itens, desconto, subtotal_bruto,
+                usuario_id, total, valor_pago, troco, quantidade_itens, desconto, subtotal_bruto,
                 desconto_manual_total_tipo, desconto_manual_total_valor,
                 desconto_manual_total_aplicado, desconto_manual_itens_aplicado
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
+                req.usuario?.id || null,
                 total,
                 valorPago,
                 troco,
