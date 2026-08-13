@@ -2,6 +2,45 @@
 
 ## 📋 Histórico de Atualizações
 
+### ✅ Atualização 017: Custo Proporcional para Item Pesável (08/08/2026)
+**Descrição:** Adiciona peso do item pesável e custo total histórico por item da venda para calcular margem/lucro com precisão quando o valor vem da balança.
+
+**Alterações:**
+- `itens_venda` - Campo `custo_total_item DECIMAL(10,2) NOT NULL DEFAULT 0`
+- `itens_venda` - Campo `peso_balanca_kg DECIMAL(10,3) NULL`
+
+**Como aplicar:**
+```bash
+mysql -u root -p BomboniereERP < database/017_custo_proporcional_pesavel.sql
+```
+
+**Benefícios:**
+- ✅ Custo de item pesável calculado por peso real
+- ✅ Relatórios de lucro e margem mais fiéis
+- ✅ Compatibilidade com histórico anterior via fallback
+
+---
+
+### ✅ Atualização 016: Produto Pesável com Valor de Balança (08/08/2026)
+**Descrição:** Permite marcar produtos como pesáveis e registrar, no item da venda, quando o preço veio de valor total informado pela balança no PDV.
+
+**Alterações:**
+- `produtos` - Campo `pesavel BOOLEAN NOT NULL DEFAULT FALSE`
+- `itens_venda` - Campo `tipo_preco_item ENUM('catalogo','balanca_total') NOT NULL DEFAULT 'catalogo'`
+- `itens_venda` - Campo `valor_total_balanca DECIMAL(10,2) NULL`
+
+**Como aplicar:**
+```bash
+mysql -u root -p BomboniereERP < database/016_produto_pesavel_balanca.sql
+```
+
+**Benefícios:**
+- ✅ Operador informa valor exato da balança no PDV
+- ✅ Fluxo atual de produtos com preço fixo continua intacto
+- ✅ Item da venda mantém rastreabilidade da origem do preço
+
+---
+
 ### ✅ Atualização 014: Dívidas de Funcionários por Itens (21/07/2026)
 **Descrição:** Cria controle de dívidas de funcionários com itens detalhados (produto, quantidade e valor), incluindo fluxo de quitação no PDV e rastreio de usuário que registrou/quitou.
 

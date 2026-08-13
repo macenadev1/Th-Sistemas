@@ -25,6 +25,7 @@
         'ajuda',
         'lista-produtos',
         'editar-produto',
+        'valor-balanca',
         'historico-vendas',
         'configuracoes',
         'buscar-produto',

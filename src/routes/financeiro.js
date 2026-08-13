@@ -520,7 +520,7 @@ router.put('/pagar-lote', async (req, res) => {
         `, [anoAtual, mesAtual]);
 
         const [custos] = await connection.query(`
-            SELECT COALESCE(SUM(iv.preco_custo_unitario * iv.quantidade), 0) AS custo_total
+            SELECT COALESCE(SUM(COALESCE(NULLIF(iv.custo_total_item, 0), iv.preco_custo_unitario * iv.quantidade)), 0) AS custo_total
             FROM itens_venda iv
             JOIN vendas v ON iv.venda_id = v.id
             WHERE YEAR(v.data_venda) = ? AND MONTH(v.data_venda) = ?
@@ -723,7 +723,7 @@ router.get('/saldos-mes/:ano/:mes', async (req, res) => {
         
         const [custos] = await pool.query(`
             SELECT 
-                COALESCE(SUM(iv.preco_custo_unitario * iv.quantidade), 0) AS custos_reposicao
+                COALESCE(SUM(COALESCE(NULLIF(iv.custo_total_item, 0), iv.preco_custo_unitario * iv.quantidade)), 0) AS custos_reposicao
             FROM itens_venda iv
             JOIN vendas v ON iv.venda_id = v.id
             WHERE YEAR(v.data_venda) = ? AND MONTH(v.data_venda) = ?
@@ -866,7 +866,7 @@ router.put('/:id/pagar', async (req, res) => {
         `, [anoAtual, mesAtual]);
 
         const [custos] = await pool.query(`
-            SELECT COALESCE(SUM(iv.preco_custo_unitario * iv.quantidade), 0) AS custo_total
+            SELECT COALESCE(SUM(COALESCE(NULLIF(iv.custo_total_item, 0), iv.preco_custo_unitario * iv.quantidade)), 0) AS custo_total
             FROM itens_venda iv
             JOIN vendas v ON iv.venda_id = v.id
             WHERE YEAR(v.data_venda) = ? AND MONTH(v.data_venda) = ?
@@ -1170,7 +1170,7 @@ router.post('/fechar-mes', async (req, res) => {
         
         // 6. Calcular custo total dos itens vendidos (excluir canceladas)
         const [custos] = await connection.query(`
-            SELECT COALESCE(SUM(iv.preco_custo_unitario * iv.quantidade), 0) AS custo_total
+            SELECT COALESCE(SUM(COALESCE(NULLIF(iv.custo_total_item, 0), iv.preco_custo_unitario * iv.quantidade)), 0) AS custo_total
             FROM itens_venda iv
             JOIN vendas v ON iv.venda_id = v.id
             WHERE YEAR(v.data_venda) = ? AND MONTH(v.data_venda) = ?
@@ -1344,7 +1344,7 @@ router.post('/:id/estorno', async (req, res) => {
         `, [anoAtual, mesAtual]);
 
         const [custos] = await connection.query(`
-            SELECT COALESCE(SUM(iv.preco_custo_unitario * iv.quantidade), 0) AS custo_total
+            SELECT COALESCE(SUM(COALESCE(NULLIF(iv.custo_total_item, 0), iv.preco_custo_unitario * iv.quantidade)), 0) AS custo_total
             FROM itens_venda iv
             JOIN vendas v ON iv.venda_id = v.id
             WHERE YEAR(v.data_venda) = ? AND MONTH(v.data_venda) = ?

@@ -1,0 +1,38 @@
+<!-- Modal de Valor da Balança -->
+<div id="valorBalancaModal" class="modal modal-nested">
+    <div class="modal-content" onclick="event.stopPropagation()" style="max-width: 520px;">
+        <div class="modal-header">
+            <h2>⚖️ Valor da Balança</h2>
+        </div>
+
+        <div style="padding: 8px 0 4px 0;">
+            <p style="margin: 0 0 10px 0; color: #4b5563;">Informe o valor total exibido na balança para este item.</p>
+            <div id="valorBalancaProdutoInfo" style="font-weight: 700; color: #111827; margin-bottom: 12px;"></div>
+
+            <label for="valorBalancaInput" style="display: block; font-weight: 600; margin-bottom: 8px;">Valor total (R$):</label>
+            <input
+                type="text"
+                id="valorBalancaInput"
+                placeholder="0,00"
+                autocomplete="off"
+                style="width: 100%; font-size: 32px; font-weight: 800; text-align: center; padding: 16px; border: 3px solid #f59e0b; border-radius: 10px;">
+
+            <label for="pesoBalancaInput" style="display: block; font-weight: 600; margin: 12px 0 8px 0;">Peso (kg):</label>
+            <input
+                type="text"
+                id="pesoBalancaInput"
+                placeholder="0,750"
+                autocomplete="off"
+                style="width: 100%; font-size: 26px; font-weight: 700; text-align: center; padding: 12px; border: 2px solid #cbd5e1; border-radius: 10px;">
+
+            <small style="display: block; margin-top: 8px; color: #6b7280;">
+                Enter confirma • Esc cancela
+            </small>
+        </div>
+
+        <div class="modal-actions" style="margin-top: 18px;">
+            <button type="button" class="btn btn-success" style="flex: 1;" onclick="confirmarValorBalanca()">✓ Confirmar</button>
+            <button type="button" class="btn btn-danger" style="flex: 1;" onclick="cancelarValorBalanca()">Cancelar</button>
+        </div>
+    </div>
+</div>

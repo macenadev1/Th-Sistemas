@@ -35,7 +35,7 @@ router.get('/historico', async (req, res) => {
             LEFT JOIN (
                 SELECT
                     DATE(v.data_venda)                             AS data,
-                    SUM(iv.preco_custo_unitario * iv.quantidade)   AS custo_total
+                    SUM(COALESCE(NULLIF(iv.custo_total_item, 0), iv.preco_custo_unitario * iv.quantidade)) AS custo_total
                 FROM itens_venda iv
                 JOIN vendas v ON v.id = iv.venda_id
                 WHERE v.cancelado = FALSE

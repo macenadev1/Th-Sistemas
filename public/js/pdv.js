@@ -6,6 +6,7 @@ let processandoVenda = false; // Flag para evitar vendas duplicadas
 let monitorConexaoInterval = null;
 let ultimoStatusConexao = null;
 const TOLERANCIA_FECHAMENTO = 0.01;
+let produtoPesavelPendente = null;
 
 let descontoManual = {
     item: {
@@ -379,6 +380,137 @@ function montarItensVendaComDescontoManual() {
     });
 }
 
+function abrirModalValorBalanca(produto) {
+    produtoPesavelPendente = produto;
+
+    const infoProduto = document.getElementById('valorBalancaProdutoInfo');
+    if (infoProduto) {
+        infoProduto.textContent = `${produto.nome} (${produto.codigo_barras})`;
+    }
+
+    abrirModal('valorBalancaModal', () => {
+        const inputValorBalanca = document.getElementById('valorBalancaInput');
+        const inputPesoBalanca = document.getElementById('pesoBalancaInput');
+        if (!inputValorBalanca) {
+            return;
+        }
+
+        if (!inputValorBalanca.dataset.moedaInicializada) {
+            aplicarFormatacaoMoeda(inputValorBalanca, () => {
+                confirmarValorBalanca();
+            });
+            inputValorBalanca.dataset.moedaInicializada = 'true';
+        }
+
+        if (inputValorBalanca.resetarValor) {
+            inputValorBalanca.resetarValor();
+        } else {
+            inputValorBalanca.value = '';
+        }
+
+        if (inputPesoBalanca) {
+            inputPesoBalanca.value = '';
+            inputPesoBalanca.onkeydown = function (evento) {
+                if (evento.key === 'Enter') {
+                    evento.preventDefault();
+                    confirmarValorBalanca();
+                }
+            };
+        }
+
+        setTimeout(() => {
+            inputValorBalanca.focus();
+        }, 50);
+    });
+}
+
+function cancelarValorBalanca() {
+    produtoPesavelPendente = null;
+    fecharModal('valorBalancaModal');
+    setTimeout(() => {
+        const search = document.getElementById('searchInput');
+        if (search) {
+            search.focus();
+        }
+    }, 50);
+}
+
+document.addEventListener('keydown', function (e) {
+    if (e.key !== 'Escape') {
+        return;
+    }
+
+    const modalBalancaAtivo = document.getElementById('valorBalancaModal')?.classList.contains('active');
+    if (modalBalancaAtivo) {
+        produtoPesavelPendente = null;
+    }
+});
+
+function confirmarValorBalanca() {
+    const inputValorBalanca = document.getElementById('valorBalancaInput');
+    const inputPesoBalanca = document.getElementById('pesoBalancaInput');
+    if (!inputValorBalanca || !produtoPesavelPendente) {
+        return;
+    }
+
+    const valorTotal = inputValorBalanca.getValorDecimal
+        ? inputValorBalanca.getValorDecimal()
+        : Number(String(inputValorBalanca.value || '').replace(',', '.'));
+
+    if (!Number.isFinite(valorTotal) || valorTotal <= 0) {
+        mostrarNotificacao('Informe um valor da balanca maior que zero.', 'error');
+        inputValorBalanca.focus();
+        return;
+    }
+
+    const pesoInformado = String(inputPesoBalanca?.value || '').trim();
+    const pesoNormalizado = Number(pesoInformado.replace(',', '.'));
+    if (!Number.isFinite(pesoNormalizado) || pesoNormalizado <= 0) {
+        mostrarNotificacao('Informe um peso valido em kg (ex: 0,750).', 'error');
+        if (inputPesoBalanca) {
+            inputPesoBalanca.focus();
+        }
+        return;
+    }
+
+    const valorArredondado = arredondarMoeda(valorTotal);
+    const pesoArredondado = Math.round((pesoNormalizado + Number.EPSILON) * 1000) / 1000;
+    const produto = produtoPesavelPendente;
+
+    carrinho.push({
+        codigo: produto.codigo_barras,
+        nome: `${produto.nome} (balanca)`,
+        preco: valorArredondado,
+        subtotal_exato: valorArredondado,
+        preco_original: valorArredondado,
+        desconto_percentual: 0,
+        quantidade: 1,
+        promocao_ativa: false,
+        pesavel: true,
+        tipo_preco_item: 'balanca_total',
+        valor_total_balanca: valorArredondado,
+        peso_balanca_kg: pesoArredondado
+    });
+
+    produtoPesavelPendente = null;
+    resetarDescontosManuais();
+    atualizarCarrinho();
+    fecharModal('valorBalancaModal');
+    mostrarNotificacao(`✓ Item de balanca adicionado (${pesoArredondado.toFixed(3)} kg)!`, 'success');
+
+    const quantidadeInput = document.getElementById('quantidadeInput');
+    if (quantidadeInput) {
+        quantidadeInput.value = 1;
+    }
+
+    setTimeout(() => {
+        const search = document.getElementById('searchInput');
+        if (search) {
+            search.focus();
+        }
+    }, 50);
+}
+
 // Configuração do input de busca
 const searchInput = document.getElementById('searchInput');
 let bufferTimeout = null;
@@ -460,6 +592,16 @@ async function adicionarProduto(codigo) {
         }
 
         const produto = await response.json();
+
+        if (produto.pesavel === 1 || produto.pesavel === true) {
+            if (!configuracoes.permiteVendaEstoqueZero && produto.estoque <= 0) {
+                mostrarNotificacao(`Produto "${produto.nome}" sem estoque!`, 'error');
+                return;
+            }
+
+            abrirModalValorBalanca(produto);
+            return;
+        }
 
         // Verificar estoque apenas se a configuração NÃO permite venda com estoque zero
         if (!configuracoes.permiteVendaEstoqueZero) {
@@ -588,6 +730,7 @@ function atualizarCarrinho() {
         cartItemsDiv.innerHTML = carrinho.map((item, index) => {
             const temDesconto = item.desconto_percentual && item.desconto_percentual > 0;
             const precoOriginal = item.preco_original || item.preco;
+            const ehPesavel = item.pesavel === true;
             
             return `
             <div class="cart-item">
@@ -600,47 +743,54 @@ function atualizarCarrinho() {
                              <span class="item-details-price" style="color: #16a34a; font-weight: 700;">R$ ${item.preco.toFixed(2)}</span>
                              <span style="background: #28a745; color: white; padding: 2px 6px; border-radius: 4px; font-size: 11px; margin-left: 5px;">-${item.desconto_percentual}%</span>`
                             :
-                            `<div class="item-details-muted">Preco unitario</div>
-                             <span class="item-details-price">R$ ${item.preco.toFixed(2)} cada</span>`
+                            ehPesavel
+                                ? `<div class="item-details-muted">Valor informado pela balanca</div>
+                                   <span class="item-details-price">R$ ${item.preco.toFixed(2)}</span>
+                                              <span style="margin-left: 6px; color: #6b7280; font-weight: 600;">${Number(item.peso_balanca_kg || 0).toFixed(3)} kg</span>
+                                   <span style="background: #f59e0b; color: #111827; padding: 2px 6px; border-radius: 4px; font-size: 11px; margin-left: 5px;">PESAVEL</span>`
+                                : `<div class="item-details-muted">Preco unitario</div>
+                                   <span class="item-details-price">R$ ${item.preco.toFixed(2)} cada</span>`
                         }
                     </div>
                 </div>
                 <div class="item-actions">
-                    <div class="qty-controls">
-                        <button onclick="diminuirQuantidadeItem(${index})" style="
-                            background: #6c757d;
-                            color: white;
-                            border: none;
-                            padding: 5px 10px;
-                            border-radius: 4px;
-                            cursor: pointer;
-                            font-size: 16px;
-                            font-weight: bold;
-                        " title="Diminuir quantidade">−</button>
-                        <input type="number" 
-                            value="${item.quantidade}" 
-                            min="1" 
-                            onchange="alterarQuantidadeItem(${index}, this.value)"
-                            style="
-                                width: 50px;
-                                text-align: center;
-                                border: 2px solid #ddd;
+                    ${ehPesavel
+                        ? `<div class="qty-controls" style="font-size: 12px; color: #6b7280; padding: 6px 8px;">QTD fixa: 1</div>`
+                        : `<div class="qty-controls">
+                            <button onclick="diminuirQuantidadeItem(${index})" style="
+                                background: #6c757d;
+                                color: white;
+                                border: none;
+                                padding: 5px 10px;
                                 border-radius: 4px;
-                                padding: 5px;
-                                font-size: 14px;
+                                cursor: pointer;
+                                font-size: 16px;
                                 font-weight: bold;
-                            ">
-                        <button onclick="aumentarQuantidadeItem(${index})" style="
-                            background: #28a745;
-                            color: white;
-                            border: none;
-                            padding: 5px 10px;
-                            border-radius: 4px;
-                            cursor: pointer;
-                            font-size: 16px;
-                            font-weight: bold;
-                        " title="Aumentar quantidade">+</button>
-                    </div>
+                            " title="Diminuir quantidade">−</button>
+                            <input type="number" 
+                                value="${item.quantidade}" 
+                                min="1" 
+                                onchange="alterarQuantidadeItem(${index}, this.value)"
+                                style="
+                                    width: 50px;
+                                    text-align: center;
+                                    border: 2px solid #ddd;
+                                    border-radius: 4px;
+                                    padding: 5px;
+                                    font-size: 14px;
+                                    font-weight: bold;
+                                ">
+                            <button onclick="aumentarQuantidadeItem(${index})" style="
+                                background: #28a745;
+                                color: white;
+                                border: none;
+                                padding: 5px 10px;
+                                border-radius: 4px;
+                                cursor: pointer;
+                                font-size: 16px;
+                                font-weight: bold;
+                            " title="Aumentar quantidade">+</button>
+                        </div>`}
                     <div class="item-price">R$ ${obterSubtotalItem(item).toFixed(2)}</div>
                     <button onclick="removerItemCarrinho(${index})" style="
                         background: #dc3545;
@@ -700,6 +850,10 @@ function removerUltimoItemComConfirmacao() {
 
 // Função auxiliar para recalcular promoção ao alterar quantidade
 async function recalcularPromocaoItem(item) {
+    if (item.pesavel) {
+        return;
+    }
+
     try {
         const response = await fetch(`${API_URL}/produtos/${item.codigo}`);
         if (!response.ok) return;
@@ -758,6 +912,11 @@ async function aumentarQuantidadeItem(index) {
     if (index < 0 || index >= carrinho.length) return;
     
     const item = carrinho[index];
+
+    if (item.pesavel) {
+        mostrarNotificacao('Item pesavel possui quantidade fixa. Remova e adicione novamente com novo valor.', 'error');
+        return;
+    }
     
     // Verifica estoque apenas se a configuração NÃO permite venda com estoque zero
     if (!configuracoes.permiteVendaEstoqueZero) {
@@ -792,6 +951,11 @@ async function diminuirQuantidadeItem(index) {
     if (index < 0 || index >= carrinho.length) return;
     
     const item = carrinho[index];
+
+    if (item.pesavel) {
+        mostrarNotificacao('Item pesavel possui quantidade fixa. Use o botao de remover.', 'error');
+        return;
+    }
     
     if (item.quantidade <= 1) {
         mostrarNotificacao('Quantidade mínima é 1. Use o botão ✕ para remover o item.', 'error');
@@ -817,6 +981,12 @@ async function alterarQuantidadeItem(index, novaQuantidade) {
     }
     
     const item = carrinho[index];
+
+    if (item.pesavel) {
+        mostrarNotificacao('Item pesavel possui quantidade fixa. Remova e adicione novamente com novo valor.', 'error');
+        atualizarCarrinho();
+        return;
+    }
     
     // Verifica estoque apenas se a configuração NÃO permite venda com estoque zero
     if (!configuracoes.permiteVendaEstoqueZero) {

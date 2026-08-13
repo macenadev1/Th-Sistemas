@@ -97,6 +97,7 @@ async function salvarProduto(event) {
     const estoque = parseInt(document.getElementById('estoqueProduto').value);
     const estoque_minimo = parseInt(document.getElementById('estoqueMinimoProduto').value) || 0;
     const desconto = parseFloat(document.getElementById('descontoProduto').value) || 0;
+    const pesavel = document.getElementById('produtoPesavel').checked;
     const fornecedor_id = document.getElementById('fornecedorProduto').value || null;
     const categoria_id = document.getElementById('categoriaProduto').value || null;
 
@@ -110,6 +111,7 @@ async function salvarProduto(event) {
                 preco: preco,
                 preco_custo: preco_custo,
                 desconto_percentual: desconto,
+                pesavel: pesavel,
                 estoque: estoque,
                 estoque_minimo: estoque_minimo,
                 fornecedor_id: fornecedor_id,
@@ -416,6 +418,7 @@ async function abrirEdicaoProduto(id) {
         document.getElementById('editarEstoque').value = produto.estoque;
         document.getElementById('editarEstoqueMinimo').value = produto.estoque_minimo || 0;
         document.getElementById('editarDesconto').value = produto.desconto_percentual || 0;
+        document.getElementById('editarPesavel').checked = produto.pesavel === 1 || produto.pesavel === true;
         document.getElementById('editarAtivo').checked = produto.ativo === 1 || produto.ativo === true;
 
         // NÃO fechar modal principal - mantém em cascata
@@ -501,6 +504,7 @@ async function salvarEdicaoProduto(event) {
     const estoque = parseInt(document.getElementById('editarEstoque').value);
     const estoque_minimo = parseInt(document.getElementById('editarEstoqueMinimo').value) || 0;
     const desconto = parseFloat(document.getElementById('editarDesconto').value) || 0;
+    const pesavel = document.getElementById('editarPesavel').checked;
     const ativo = document.getElementById('editarAtivo').checked;
     const fornecedor_id = document.getElementById('editarFornecedorProduto').value || null;
     const categoria_id = document.getElementById('editarCategoriaProduto').value || null;
@@ -519,6 +523,7 @@ async function salvarEdicaoProduto(event) {
                 preco,
                 preco_custo, 
                 desconto_percentual: desconto, 
+                pesavel,
                 estoque,
                 estoque_minimo: estoque_minimo, 
                 ativo,

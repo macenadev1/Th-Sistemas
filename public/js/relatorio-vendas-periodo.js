@@ -335,7 +335,8 @@ function exportarRelatorioCSV() {
             const custoUnit = parseFloat(item.preco_custo_unitario) || 0;
             const quantidade = parseInt(item.quantidade);
             const subtotal = parseFloat(item.subtotal);
-            const custoTotal = custoUnit * quantidade;
+            const custoTotalPersistido = parseFloat(item.custo_total_item) || 0;
+            const custoTotal = custoTotalPersistido > 0 ? custoTotalPersistido : (custoUnit * quantidade);
             const lucro = subtotal - custoTotal;
             const margem = subtotal > 0 ? ((lucro / subtotal) * 100).toFixed(1) : '0.0';
             
@@ -367,7 +368,10 @@ function exportarRelatorioCSV() {
     let totalCustos = 0;
     vendas.forEach(({ itens }) => {
         itens.forEach(item => {
-            const custoPorItem = (parseFloat(item.preco_custo_unitario) || 0) * parseInt(item.quantidade);
+            const custoUnit = parseFloat(item.preco_custo_unitario) || 0;
+            const quantidade = parseInt(item.quantidade) || 0;
+            const custoTotalPersistido = parseFloat(item.custo_total_item) || 0;
+            const custoPorItem = custoTotalPersistido > 0 ? custoTotalPersistido : (custoUnit * quantidade);
             totalCustos += custoPorItem;
         });
     });
@@ -434,7 +438,10 @@ async function carregarItensVendasRelatorio(vendasComItens, dataInicial, dataFin
         let totalCustos = 0;
         vendasOrdenadas.forEach(({ itens }) => {
             itens.forEach(item => {
-                totalCustos += (parseFloat(item.preco_custo_unitario) || 0) * parseInt(item.quantidade);
+                const custoUnit = parseFloat(item.preco_custo_unitario) || 0;
+                const quantidade = parseInt(item.quantidade) || 0;
+                const custoTotalPersistido = parseFloat(item.custo_total_item) || 0;
+                totalCustos += custoTotalPersistido > 0 ? custoTotalPersistido : (custoUnit * quantidade);
             });
         });
 
@@ -524,7 +531,8 @@ function renderizarPaginaDetalhamentoRelatorio() {
             const custoUnit  = parseFloat(item.preco_custo_unitario) || 0;
             const quantidade = parseInt(item.quantidade);
             const subtotal   = parseFloat(item.subtotal);
-            const custoTotal = custoUnit * quantidade;
+            const custoTotalPersistido = parseFloat(item.custo_total_item) || 0;
+            const custoTotal = custoTotalPersistido > 0 ? custoTotalPersistido : (custoUnit * quantidade);
             const lucro      = subtotal - custoTotal;
             const margem     = subtotal > 0 ? ((lucro / subtotal) * 100).toFixed(1) : '0.0';
 

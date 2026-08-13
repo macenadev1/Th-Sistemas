@@ -75,15 +75,41 @@ router.get('/:codigo', async (req, res) => {
 router.post('/', async (req, res) => {
     try {
         const pool = getPool();
-        const { codigo_barras, nome, preco, preco_custo, desconto_percentual, estoque, estoque_minimo, fornecedor_id, categoria_id, quantidade_promocional, preco_promocional } = req.body;
+        const {
+            codigo_barras,
+            nome,
+            preco,
+            preco_custo,
+            desconto_percentual,
+            pesavel,
+            estoque,
+            estoque_minimo,
+            fornecedor_id,
+            categoria_id,
+            quantidade_promocional,
+            preco_promocional
+        } = req.body;
         
         if (!codigo_barras || !nome || preco === undefined) {
             return res.status(400).json({ error: 'Dados incompletos' });
         }
         
         const [result] = await pool.query(
-            'INSERT INTO produtos (codigo_barras, nome, preco, preco_custo, desconto_percentual, estoque, estoque_minimo, fornecedor_id, categoria_id, quantidade_promocional, preco_promocional) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-            [codigo_barras, nome, preco, preco_custo || 0, desconto_percentual || 0, estoque || 0, estoque_minimo || 0, fornecedor_id || null, categoria_id || null, quantidade_promocional || null, preco_promocional || null]
+            'INSERT INTO produtos (codigo_barras, nome, preco, preco_custo, desconto_percentual, pesavel, estoque, estoque_minimo, fornecedor_id, categoria_id, quantidade_promocional, preco_promocional) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            [
+                codigo_barras,
+                nome,
+                preco,
+                preco_custo || 0,
+                desconto_percentual || 0,
+                !!pesavel,
+                estoque || 0,
+                estoque_minimo || 0,
+                fornecedor_id || null,
+                categoria_id || null,
+                quantidade_promocional || null,
+                preco_promocional || null
+            ]
         );
         
         res.json({ 
@@ -104,13 +130,40 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
     try {
         const pool = getPool();
-        const { nome, preco, preco_custo, desconto_percentual, estoque, estoque_minimo, ativo, fornecedor_id, categoria_id, quantidade_promocional, preco_promocional } = req.body;
+        const {
+            nome,
+            preco,
+            preco_custo,
+            desconto_percentual,
+            pesavel,
+            estoque,
+            estoque_minimo,
+            ativo,
+            fornecedor_id,
+            categoria_id,
+            quantidade_promocional,
+            preco_promocional
+        } = req.body;
         
         const ativoValue = ativo !== undefined ? (ativo ? 1 : 0) : 1;
         
         const [result] = await pool.query(
-            'UPDATE produtos SET nome = ?, preco = ?, preco_custo = ?, desconto_percentual = ?, estoque = ?, estoque_minimo = ?, ativo = ?, fornecedor_id = ?, categoria_id = ?, quantidade_promocional = ?, preco_promocional = ? WHERE id = ?',
-            [nome, preco, preco_custo || 0, desconto_percentual || 0, estoque, estoque_minimo || 0, ativoValue, fornecedor_id || null, categoria_id || null, quantidade_promocional || null, preco_promocional || null, req.params.id]
+            'UPDATE produtos SET nome = ?, preco = ?, preco_custo = ?, desconto_percentual = ?, pesavel = ?, estoque = ?, estoque_minimo = ?, ativo = ?, fornecedor_id = ?, categoria_id = ?, quantidade_promocional = ?, preco_promocional = ? WHERE id = ?',
+            [
+                nome,
+                preco,
+                preco_custo || 0,
+                desconto_percentual || 0,
+                !!pesavel,
+                estoque,
+                estoque_minimo || 0,
+                ativoValue,
+                fornecedor_id || null,
+                categoria_id || null,
+                quantidade_promocional || null,
+                preco_promocional || null,
+                req.params.id
+            ]
         );
         
         res.json({ success: true, message: 'Produto atualizado!' });

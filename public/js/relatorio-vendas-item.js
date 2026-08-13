@@ -195,11 +195,13 @@ async function gerarRelatorioVendasItem() {
             const quantidade = parseInt(item.quantidade) || 0;
             const subtotal = parseFloat(item.subtotal) || 0;
             const custoUnit = parseFloat(item.preco_custo_unitario) || 0;
+            const custoTotalPersistido = parseFloat(item.custo_total_item) || 0;
             const precoUnit = parseFloat(item.preco_unitario) || 0;
+            const custoTotalItem = custoTotalPersistido > 0 ? custoTotalPersistido : (custoUnit * quantidade);
 
             registro.quantidade += quantidade;
             registro.totalVendas += subtotal;
-            registro.totalCustos += custoUnit * quantidade;
+            registro.totalCustos += custoTotalItem;
             registro.precoSomado += precoUnit * quantidade;
             registro.precoQtde += quantidade;
             registro.vendasIds.add(item.venda_id);

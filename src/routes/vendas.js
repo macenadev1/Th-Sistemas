@@ -14,6 +14,10 @@ function arredondarMoeda(valor) {
     return Math.round((toNumero(valor) + Number.EPSILON) * 100) / 100;
 }
 
+function arredondarPesoKg(valor) {
+    return Math.round((toNumero(valor) + Number.EPSILON) * 1000) / 1000;
+}
+
 function clamp(valor, minimo, maximo) {
     return Math.min(Math.max(valor, minimo), maximo);
 }
@@ -30,6 +34,11 @@ function ehErroValidacaoVenda(error) {
         'Troco divergente do total e dos pagamentos informados',
         'Troco somente e permitido quando houver pagamento em dinheiro',
         'Troco nao pode ser maior que o valor recebido em dinheiro',
+        'Valor de balanca invalido',
+        'Peso de balanca obrigatorio',
+        'Peso de balanca invalido',
+        'Tipo de preco de item invalido para produto',
+        'Item de balanca deve ter quantidade fixa igual a 1',
         'Carrinho vazio',
         'Caixa fechado! Não é possível editar vendas com o caixa fechado.',
         'Venda não encontrada ou já cancelada'
@@ -52,11 +61,33 @@ function normalizarVendaComDescontoManual(payload) {
                 ? item.subtotal
                 : (subtotalBruto - descontoItemAplicado)
         );
+        const tipoPrecoItem = item.tipo_preco_item === 'balanca_total' ? 'balanca_total' : 'catalogo';
+        const valorTotalBalanca = tipoPrecoItem === 'balanca_total'
+            ? arredondarMoeda(toNumero(item.valor_total_balanca, subtotalLiquido))
+            : null;
+        const pesoBalancaKg = tipoPrecoItem === 'balanca_total'
+            ? arredondarPesoKg(item.peso_balanca_kg)
+            : null;
+
+        if (tipoPrecoItem === 'balanca_total' && valorTotalBalanca <= 0) {
+            throw new Error('Valor de balanca invalido');
+        }
+
+        if (tipoPrecoItem === 'balanca_total' && (item.peso_balanca_kg === undefined || item.peso_balanca_kg === null || item.peso_balanca_kg === '')) {
+            throw new Error('Peso de balanca obrigatorio');
+        }
+
+        if (tipoPrecoItem === 'balanca_total' && pesoBalancaKg <= 0) {
+            throw new Error('Peso de balanca invalido');
+        }
 
         return {
             ...item,
             quantidade,
             preco: precoUnitario,
+            tipo_preco_item: tipoPrecoItem,
+            valor_total_balanca: valorTotalBalanca,
+            peso_balanca_kg: Number.isFinite(pesoBalancaKg) && pesoBalancaKg > 0 ? pesoBalancaKg : null,
             subtotal_bruto: subtotalBruto,
             desconto_manual_tipo: item.desconto_manual_tipo || null,
             desconto_manual_valor: arredondarMoeda(toNumero(item.desconto_manual_valor, 0)),
@@ -242,7 +273,7 @@ router.post('/', requireAuth, async (req, res) => {
         for (const item of itens) {
             // Buscar ID e CUSTO do produto (para análise de lucratividade)
             const [produtoRows] = await connection.query(
-                'SELECT id, preco_custo FROM produtos WHERE codigo_barras = ?',
+                'SELECT id, preco_custo, pesavel FROM produtos WHERE codigo_barras = ?',
                 [item.codigo]
             );
             
@@ -252,14 +283,37 @@ router.post('/', requireAuth, async (req, res) => {
             
             const produtoId = produtoRows[0].id;
             const precoCusto = produtoRows[0].preco_custo || 0;
+            const produtoPesavel = Boolean(produtoRows[0].pesavel);
+            const itemBalanca = item.tipo_preco_item === 'balanca_total';
+            const pesoBalancaKg = itemBalanca ? arredondarPesoKg(item.peso_balanca_kg) : null;
+
+            if (produtoPesavel !== itemBalanca) {
+                throw new Error('Tipo de preco de item invalido para produto');
+            }
+
+            if (itemBalanca && Number(item.quantidade) !== 1) {
+                throw new Error('Item de balanca deve ter quantidade fixa igual a 1');
+            }
+
+            if (itemBalanca && (item.peso_balanca_kg === undefined || item.peso_balanca_kg === null || item.peso_balanca_kg === '')) {
+                throw new Error('Peso de balanca obrigatorio');
+            }
+
+            if (itemBalanca && pesoBalancaKg <= 0) {
+                throw new Error('Peso de balanca invalido');
+            }
+
+            const custoTotalItem = itemBalanca
+                ? arredondarMoeda(precoCusto * pesoBalancaKg)
+                : arredondarMoeda(precoCusto * Number(item.quantidade));
             
             // Inserir item da venda (COM CUSTO para análise histórica)
             await connection.query(
                 `INSERT INTO itens_venda (
                     venda_id, produto_id, codigo_barras, nome_produto, quantidade,
-                    preco_unitario, preco_custo_unitario, subtotal_bruto,
+                    preco_unitario, preco_custo_unitario, custo_total_item, tipo_preco_item, valor_total_balanca, peso_balanca_kg, subtotal_bruto,
                     desconto_manual_tipo, desconto_manual_valor, desconto_manual_aplicado, subtotal
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? )`,
                 [
                     vendaId,
                     produtoId,
@@ -268,6 +322,10 @@ router.post('/', requireAuth, async (req, res) => {
                     item.quantidade,
                     item.preco,
                     precoCusto,
+                    custoTotalItem,
+                    itemBalanca ? 'balanca_total' : 'catalogo',
+                    itemBalanca ? item.valor_total_balanca : null,
+                    itemBalanca ? pesoBalancaKg : null,
                     item.subtotal_bruto,
                     item.desconto_manual_tipo,
                     item.desconto_manual_valor,
@@ -819,7 +877,7 @@ router.put('/:id', requireAuth, async (req, res) => {
         // Inserir itens e atualizar estoque
         for (const item of itens) {
             const [produtoRows] = await connection.query(
-                'SELECT id, preco_custo FROM produtos WHERE codigo_barras = ?',
+                'SELECT id, preco_custo, pesavel FROM produtos WHERE codigo_barras = ?',
                 [item.codigo]
             );
             
@@ -829,13 +887,36 @@ router.put('/:id', requireAuth, async (req, res) => {
             
             const produtoId = produtoRows[0].id;
             const precoCusto = produtoRows[0].preco_custo || 0;
+            const produtoPesavel = Boolean(produtoRows[0].pesavel);
+            const itemBalanca = item.tipo_preco_item === 'balanca_total';
+            const pesoBalancaKg = itemBalanca ? arredondarPesoKg(item.peso_balanca_kg) : null;
+
+            if (produtoPesavel !== itemBalanca) {
+                throw new Error('Tipo de preco de item invalido para produto');
+            }
+
+            if (itemBalanca && Number(item.quantidade) !== 1) {
+                throw new Error('Item de balanca deve ter quantidade fixa igual a 1');
+            }
+
+            if (itemBalanca && (item.peso_balanca_kg === undefined || item.peso_balanca_kg === null || item.peso_balanca_kg === '')) {
+                throw new Error('Peso de balanca obrigatorio');
+            }
+
+            if (itemBalanca && pesoBalancaKg <= 0) {
+                throw new Error('Peso de balanca invalido');
+            }
+
+            const custoTotalItem = itemBalanca
+                ? arredondarMoeda(precoCusto * pesoBalancaKg)
+                : arredondarMoeda(precoCusto * Number(item.quantidade));
             
             await connection.query(
                 `INSERT INTO itens_venda (
                     venda_id, produto_id, codigo_barras, nome_produto, quantidade,
-                    preco_unitario, preco_custo_unitario, subtotal_bruto,
+                    preco_unitario, preco_custo_unitario, custo_total_item, tipo_preco_item, valor_total_balanca, peso_balanca_kg, subtotal_bruto,
                     desconto_manual_tipo, desconto_manual_valor, desconto_manual_aplicado, subtotal
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? )`,
                 [
                     novaVendaId,
                     produtoId,
@@ -844,6 +925,10 @@ router.put('/:id', requireAuth, async (req, res) => {
                     item.quantidade,
                     item.preco,
                     precoCusto,
+                    custoTotalItem,
+                    itemBalanca ? 'balanca_total' : 'catalogo',
+                    itemBalanca ? item.valor_total_balanca : null,
+                    itemBalanca ? pesoBalancaKg : null,
                     item.subtotal_bruto,
                     item.desconto_manual_tipo,
                     item.desconto_manual_valor,
