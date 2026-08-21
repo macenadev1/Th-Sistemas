@@ -7,6 +7,15 @@ let monitorConexaoInterval = null;
 let ultimoStatusConexao = null;
 const TOLERANCIA_FECHAMENTO = 0.01;
 
+function escaparHtml(valor) {
+    return String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#039;');
+}
+
 let descontoManual = {
     item: {
         indice: null,
@@ -31,6 +40,44 @@ function gerarAssinaturaCarrinho() {
 
 function limparContextoDividaEmQuitacao() {
     dividaEmQuitacao = null;
+}
+
+function bloquearAlteracaoDuranteQuitacao() {
+    if (!dividaEmQuitacao) {
+        return false;
+    }
+
+    mostrarNotificacao('Finalize ou cancele a quitação antes de alterar o carrinho.', 'error');
+    return true;
+}
+
+function obterIdsDividasSelecionadas() {
+    return Array.from(document.querySelectorAll('#listaDividasFuncionariosPendentes input[data-divida-id]:checked'))
+        .map((input) => Number(input.dataset.dividaId))
+        .filter((id) => Number.isInteger(id) && id > 0);
+}
+
+function atualizarResumoDividasSelecionadas() {
+    const selecionadas = obterIdsDividasSelecionadas();
+    const dividasPorId = new Map(dividasFuncionariosLista.map((divida) => [Number(divida.id), divida]));
+    const total = selecionadas.reduce((soma, id) => soma + Number(dividasPorId.get(id)?.total_valor || 0), 0);
+    const qtdEl = document.getElementById('qtdDividasSelecionadas');
+    const totalEl = document.getElementById('totalDividasSelecionadas');
+    const todasEl = document.getElementById('selecionarTodasDividasFuncionario');
+
+    if (qtdEl) qtdEl.textContent = String(selecionadas.length);
+    if (totalEl) totalEl.textContent = `R$ ${total.toFixed(2)}`;
+    if (todasEl) {
+        const pendentes = Array.from(document.querySelectorAll('#listaDividasFuncionariosPendentes input[data-divida-id]'));
+        todasEl.checked = pendentes.length > 0 && pendentes.every((input) => input.checked);
+    }
+}
+
+function alternarTodasDividasFuncionario(selecionar) {
+    document.querySelectorAll('#listaDividasFuncionariosPendentes input[data-divida-id]').forEach((input) => {
+        input.checked = selecionar;
+    });
+    atualizarResumoDividasSelecionadas();
 }
 
 // Carregar histórico de fechamentos da API
@@ -276,6 +323,8 @@ function aplicarDescontoManualItem() {
         return;
     }
 
+    if (bloquearAlteracaoDuranteQuitacao()) return;
+
     if (selectItem.value === '') {
         mostrarNotificacao('Selecione um item para aplicar desconto.', 'error');
         return;
@@ -297,6 +346,7 @@ function aplicarDescontoManualItem() {
 }
 
 function limparDescontoManualItem() {
+    if (bloquearAlteracaoDuranteQuitacao()) return;
     descontoManual.item.indice = null;
     descontoManual.item.tipo = 'valor';
     descontoManual.item.valor = 0;
@@ -327,6 +377,8 @@ function aplicarDescontoManualTotal() {
         return;
     }
 
+    if (bloquearAlteracaoDuranteQuitacao()) return;
+
     const valorInformado = Math.max(0, Number(valorTotal.value) || 0);
     descontoManual.total.tipo = tipoTotal.value;
     descontoManual.total.valor = tipoTotal.value === 'percentual'
@@ -339,6 +391,7 @@ function aplicarDescontoManualTotal() {
 }
 
 function limparDescontoManualTotal() {
+    if (bloquearAlteracaoDuranteQuitacao()) return;
     descontoManual.total.tipo = 'valor';
     descontoManual.total.valor = 0;
 
@@ -424,6 +477,7 @@ searchInput.addEventListener('input', function(e) {
 });
 
 async function adicionarProduto(codigo) {
+    if (bloquearAlteracaoDuranteQuitacao()) return;
     if (!codigo) {
         mostrarNotificacao('Digite um código válido!', 'error');
         return;
@@ -592,7 +646,7 @@ function atualizarCarrinho() {
             return `
             <div class="cart-item">
                 <div class="item-info">
-                    <div class="item-name">${item.nome}</div>
+                    <div class="item-name">${escaparHtml(item.nome)}</div>
                     <div class="item-details">
                         ${temDesconto ? 
                             `<div class="item-details-muted">Preco unitario</div>
@@ -672,6 +726,7 @@ function atualizarCarrinho() {
 }
 
 function removerItemCarrinho(index) {
+    if (bloquearAlteracaoDuranteQuitacao()) return;
     if (index < 0 || index >= carrinho.length) {
         mostrarNotificacao('Item inválido!', 'error');
         return;
@@ -755,6 +810,7 @@ async function recalcularPromocaoItem(item) {
 }
 
 async function aumentarQuantidadeItem(index) {
+    if (bloquearAlteracaoDuranteQuitacao()) return;
     if (index < 0 || index >= carrinho.length) return;
     
     const item = carrinho[index];
@@ -789,6 +845,7 @@ async function aumentarQuantidadeItem(index) {
 }
 
 async function diminuirQuantidadeItem(index) {
+    if (bloquearAlteracaoDuranteQuitacao()) return;
     if (index < 0 || index >= carrinho.length) return;
     
     const item = carrinho[index];
@@ -806,6 +863,10 @@ async function diminuirQuantidadeItem(index) {
 }
 
 async function alterarQuantidadeItem(index, novaQuantidade) {
+    if (bloquearAlteracaoDuranteQuitacao()) {
+        atualizarCarrinho();
+        return;
+    }
     if (index < 0 || index >= carrinho.length) return;
     
     const qtd = parseInt(novaQuantidade);
@@ -1322,6 +1383,11 @@ async function confirmarVenda(opcoes = {}) {
         const subtotal = resumo.subtotalBruto;
         const total = resumo.totalFinal;
         const itensVenda = montarItensVendaComDescontoManual();
+        const contextoDividaAtual = dividaEmQuitacao;
+        if (contextoDividaAtual && gerarAssinaturaCarrinho() !== contextoDividaAtual.assinaturaCarrinho) {
+            limparContextoDividaEmQuitacao();
+            throw new Error('O carrinho foi alterado. Selecione novamente as dívidas para quitar.');
+        }
         const totalPago = pagamentos.reduce((sum, p) => sum + p.valor, 0);
         const diferenca = total - totalPago;
         const troco = Math.max(0, totalPago - total);
@@ -1366,13 +1432,23 @@ async function confirmarVenda(opcoes = {}) {
                 desconto_manual_total_valor: resumo.descontoTotalAplicado > 0 ? Number(descontoManual.total.valor) || 0 : 0,
                 desconto_manual_total_aplicado: resumo.descontoTotalAplicado,
                 desconto_manual_itens_aplicado: resumo.descontoItemAplicado,
-                formas_pagamento: pagamentos
+                formas_pagamento: pagamentos,
+                dividas_funcionario: contextoDividaAtual ? {
+                    ids: contextoDividaAtual.ids,
+                    funcionario_id: contextoDividaAtual.funcionarioId,
+                    assinatura_carrinho: contextoDividaAtual.assinaturaCarrinho
+                } : null
             })
         });
 
         const result = await response.json();
 
         if (!response.ok || result.success === false) {
+            if (contextoDividaAtual && /d[ií]vida|quitad/i.test(result.message || result.error || '')) {
+                limparContextoDividaEmQuitacao();
+                atualizarCarrinho();
+                mostrarNotificacao('A dívida já foi quitada em outra operação. O contexto foi removido; atualize a lista de dívidas.', 'error');
+            }
             throw new Error(result.message || result.error || 'Erro ao finalizar venda');
         }
         
@@ -1404,30 +1480,8 @@ async function confirmarVenda(opcoes = {}) {
             operador: caixaData.operador || 'Sistema'
         };
 
-        const contextoDividaAtual = dividaEmQuitacao;
-        if (contextoDividaAtual?.id) {
-            const assinaturaAtualCarrinho = gerarAssinaturaCarrinho();
-            if (assinaturaAtualCarrinho === contextoDividaAtual.assinaturaCarrinho) {
-                try {
-                    const quitacaoResponse = await fetch(`${API_URL}/dividas-funcionarios/${contextoDividaAtual.id}/confirmar-pagamento`, {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ venda_id: result.vendaId })
-                    });
-
-                    const quitacaoResult = await quitacaoResponse.json();
-                    if (!quitacaoResponse.ok || !quitacaoResult.success) {
-                        throw new Error(quitacaoResult.message || 'Falha ao marcar dívida como paga');
-                    }
-
-                    mostrarNotificacao(`✅ Dívida de ${contextoDividaAtual.funcionarioNome || 'funcionário'} marcada como paga.`, 'success');
-                } catch (quitacaoError) {
-                    console.error('Erro ao confirmar quitação da dívida:', quitacaoError);
-                    mostrarNotificacao('Venda concluída, mas a dívida não foi marcada como paga. Verifique na lista.', 'error');
-                }
-            } else {
-                mostrarNotificacao('Venda concluída, mas a dívida não foi quitada automaticamente porque o carrinho foi alterado.', 'info');
-            }
+        if (contextoDividaAtual) {
+            mostrarNotificacao(`✅ ${contextoDividaAtual.ids.length} dívida(s) quitada(s) com a venda.`, 'success');
         }
         
         carrinho = [];
@@ -1634,8 +1688,8 @@ function renderizarItensDividaDoCarrinho() {
     lista.innerHTML = carrinho.map((item) => `
         <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid #f0f0f0;">
             <div>
-                <div style="font-weight:600;color:#333;">${item.nome}</div>
-                <div style="font-size:12px;color:#666;">Código: ${item.codigo || '-'}</div>
+                <div style="font-weight:600;color:#333;">${escaparHtml(item.nome)}</div>
+                <div style="font-size:12px;color:#666;">Código: ${escaparHtml(item.codigo || '-')}</div>
             </div>
             <div style="text-align:right;white-space:nowrap;">
                 <div>${item.quantidade} x R$ ${Number(item.preco).toFixed(2)}</div>
@@ -1767,7 +1821,7 @@ function preencherFiltroFuncionarioDividaFuncionario(dividas) {
     Array.from(funcionariosMap.entries())
         .sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt-BR'))
         .forEach(([id, nome]) => {
-            opcoes.push(`<option value="${id}">${nome}</option>`);
+            opcoes.push(`<option value="${escaparHtml(id)}">${escaparHtml(nome)}</option>`);
         });
 
     select.innerHTML = opcoes.join('');
@@ -1837,6 +1891,7 @@ function filtrarDividasFuncionariosPendentes() {
 
     if (dados.length === 0) {
         lista.innerHTML = '<p style="text-align:center;color:#666;padding:20px;">Nenhuma dívida encontrada.</p>';
+        atualizarResumoDividasSelecionadas();
         return;
     }
 
@@ -1857,18 +1912,19 @@ function filtrarDividasFuncionariosPendentes() {
             <div style="border:1px solid #e9ecef;border-radius:8px;padding:12px;margin-bottom:10px;background:#fff;">
                 <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
                     <div>
-                        <div style="font-weight:700;color:#333;">👤 ${divida.funcionario_nome}</div>
-                        <div style="font-size:12px;color:#666;">Registro: ${dataRegistro}</div>
-                        <div style="font-size:12px;color:#666;">Por: ${divida.usuario_registro_nome || '-'}</div>
+                        <div style="font-weight:700;color:#333;">👤 ${escaparHtml(divida.funcionario_nome)}</div>
+                        <div style="font-size:12px;color:#666;">Registro: ${escaparHtml(dataRegistro)}</div>
+                        <div style="font-size:12px;color:#666;">Por: ${escaparHtml(divida.usuario_registro_nome || '-')}</div>
                     </div>
                     <div style="text-align:right;">
                         ${badgeStatus}
-                        <div style="margin-top:6px;font-weight:700;color:#111;" title="${podeVerValor ? '' : 'Valor oculto para operador'}">${valorRender}</div>
-                        <div style="font-size:12px;color:#666;">${Number(divida.total_itens || 0)} item(ns)</div>
+                        <div style="margin-top:6px;font-weight:700;color:#111;" title="${escaparHtml(podeVerValor ? '' : 'Valor oculto para operador')}">${escaparHtml(valorRender)}</div>
+                        <div style="font-size:12px;color:#666;">${escaparHtml(Number(divida.total_itens || 0))} item(ns)</div>
                     </div>
                 </div>
-                ${divida.observacoes ? `<div style="margin-top:8px;font-size:13px;color:#495057;">📝 ${divida.observacoes}</div>` : ''}
+                ${divida.observacoes ? `<div style="margin-top:8px;font-size:13px;color:#495057;">📝 ${escaparHtml(divida.observacoes)}</div>` : ''}
                 <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;">
+                    ${divida.status === 'pendente' ? `<label style="display:flex;align-items:center;gap:6px;font-weight:700;"><input type="checkbox" data-divida-id="${divida.id}" onchange="atualizarResumoDividasSelecionadas()"> Selecionar</label>` : ''}
                     <button class="btn btn-primary" onclick="detalharDividaFuncionario(${divida.id})">Ver Itens</button>
                     ${divida.status === 'pendente' ? `<button class="btn btn-success" onclick="lancarDividaNoCarrinho(${divida.id})">Lançar no Carrinho</button>` : ''}
                     ${isAdmin && divida.status === 'pendente' ? `<button class="btn btn-danger" onclick="cancelarDividaFuncionarioAdmin(${divida.id})">Cancelar Dívida</button>` : ''}
@@ -1876,6 +1932,7 @@ function filtrarDividasFuncionariosPendentes() {
             </div>
         `;
     }).join('');
+    atualizarResumoDividasSelecionadas();
 }
 
 function usuarioPodeAcessarERP() {
@@ -1921,7 +1978,7 @@ async function abrirQuitarDividaFuncionario() {
         console.error('Erro ao carregar dívidas:', error);
         const lista = document.getElementById('listaDividasFuncionariosPendentes');
         if (lista) {
-            lista.innerHTML = `<p style="text-align:center;color:#dc3545;padding:20px;">${error.message}</p>`;
+            lista.innerHTML = `<p style="text-align:center;color:#dc3545;padding:20px;">${escaparHtml(error.message)}</p>`;
         }
     }
 }
@@ -1959,18 +2016,43 @@ async function detalharDividaFuncionario(dividaId) {
 }
 
 async function lancarDividaNoCarrinho(dividaId) {
+    return lancarDividasNoCarrinho([dividaId]);
+}
+
+async function lancarDividasSelecionadasNoCarrinho() {
+    return lancarDividasNoCarrinho(obterIdsDividasSelecionadas());
+}
+
+async function lancarDividasNoCarrinho(dividaIds) {
+    const ids = Array.from(new Set((dividaIds || []).map(Number).filter((id) => Number.isInteger(id) && id > 0)));
+    if (ids.length === 0) {
+        mostrarNotificacao('Selecione ao menos uma dívida pendente.', 'error');
+        return;
+    }
+
+    const funcionariosSelecionados = new Set(ids.map((id) => {
+        const divida = dividasFuncionariosLista.find((item) => Number(item.id) === id);
+        return Number(divida?.funcionario_id || 0);
+    }));
+    if (funcionariosSelecionados.size !== 1 || funcionariosSelecionados.has(0)) {
+        mostrarNotificacao('Selecione dívidas de um único funcionário.', 'error');
+        return;
+    }
+
     if (carrinho.length > 0) {
         mostrarNotificacao('Esvazie o carrinho antes de lançar uma dívida.', 'error');
         return;
     }
 
-    if (!confirm('Lançar os itens desta dívida no carrinho agora?')) {
+    if (!confirm(`Lançar ${ids.length} dívida(s) no carrinho agora?`)) {
         return;
     }
 
     try {
-        const response = await fetch(`${API_URL}/dividas-funcionarios/${dividaId}/lancar-carrinho`, {
-            method: 'POST'
+        const response = await fetch(`${API_URL}/dividas-funcionarios/${ids[0]}/lancar-carrinho`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids })
         });
         const data = await response.json();
 
@@ -1992,14 +2074,14 @@ async function lancarDividaNoCarrinho(dividaId) {
         pagamentos = [];
         resetarDescontosManuais();
         dividaEmQuitacao = {
-            id: Number(data.data?.divida_id || dividaId),
+            ids: data.data?.divida_ids || ids,
             funcionarioId: Number(data.data?.funcionario_id || 0),
             funcionarioNome: data.data?.funcionario_nome || '',
             assinaturaCarrinho: gerarAssinaturaCarrinho()
         };
         atualizarCarrinho();
         fecharModal('quitarDividaFuncionarioModal');
-        mostrarNotificacao('✅ Itens lançados no carrinho. A dívida será quitada após finalizar a venda.', 'success');
+        mostrarNotificacao(`✅ Itens de ${ids.length} dívida(s) lançados no carrinho. A quitação ocorrerá ao finalizar a venda.`, 'success');
 
         setTimeout(() => {
             finalizarVenda();
@@ -2080,7 +2162,7 @@ async function abrirHistorico() {
             <div style="text-align: center; padding: 40px; color: #dc3545;">
                 <div style="font-size: 48px; margin-bottom: 10px;">⚠️</div>
                 <p>Erro ao carregar histórico de vendas</p>
-                <p style="font-size: 14px; margin-top: 10px;">${error.message}</p>
+                <p style="font-size: 14px; margin-top: 10px;">${escaparHtml(error.message)}</p>
             </div>
         `;
     }

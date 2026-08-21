@@ -32,7 +32,17 @@ function ehErroValidacaoVenda(error) {
         'Troco nao pode ser maior que o valor recebido em dinheiro',
         'Carrinho vazio',
         'Caixa fechado! Não é possível editar vendas com o caixa fechado.',
-        'Venda não encontrada ou já cancelada'
+        'Caixa fechado! Não é possível finalizar a venda.',
+        'Estoque insuficiente',
+        'Quantidade inválida',
+        'Produto ',
+        'Venda não encontrada ou já cancelada',
+        'Contexto de quitação',
+        'dívidas',
+        'dividas',
+        'itens da venda',
+        'total da venda deve',
+        'Usuário sem permissão'
     ];
 
     return errosValidacao.some((texto) => mensagem.includes(texto));
@@ -174,6 +184,166 @@ function validarPagamentosVenda(formasPagamentoPayload, total, valorPago, trocoI
     };
 }
 
+function normalizarContextoDividas(payload) {
+    if (!payload) return null;
+
+    const ids = Array.from(new Set((Array.isArray(payload.ids) ? payload.ids : [])
+        .map(Number)
+        .filter((id) => Number.isInteger(id) && id > 0)));
+    const funcionarioId = Number(payload.funcionario_id);
+
+    if (ids.length === 0 || !Number.isInteger(funcionarioId) || funcionarioId <= 0) {
+        throw new Error('Contexto de quitação de dívidas inválido');
+    }
+
+    return { ids, funcionarioId };
+}
+
+function criarMapaItens(itens) {
+    return itens.reduce((mapa, item) => {
+        const quantidade = Number(item.quantidade);
+        const subtotal = arredondarMoeda(Number(item.subtotal));
+        const precoUnitario = arredondarMoeda(
+            item.preco !== undefined ? Number(item.preco) : (quantidade > 0 ? subtotal / quantidade : 0)
+        );
+        const chave = `${String(item.codigo || '').trim()}|${String(item.nome || '').trim()}|${precoUnitario.toFixed(2)}`;
+        const atual = mapa.get(chave) || { quantidade: 0, subtotal: 0 };
+        atual.quantidade += quantidade;
+        atual.subtotal = arredondarMoeda(atual.subtotal + subtotal);
+        mapa.set(chave, atual);
+        return mapa;
+    }, new Map());
+}
+
+async function validarEQuitarDividasNaVenda(connection, contexto, itens, total, usuario) {
+    if (!contexto) return;
+
+    if (itens.some((item) => Number(item.desconto_manual_aplicado || 0) > TOLERANCIA_FECHAMENTO)) {
+        throw new Error('Não é permitido aplicar desconto ao quitar dívida de funcionário');
+    }
+
+    const placeholders = contexto.ids.map(() => '?').join(', ');
+    const [dividas] = await connection.query(
+        `SELECT id, funcionario_id, status
+         FROM funcionario_dividas
+         WHERE id IN (${placeholders})
+         FOR UPDATE`,
+        contexto.ids
+    );
+
+    if (dividas.length !== contexto.ids.length) {
+        throw new Error('Uma ou mais dívidas informadas não foram encontradas');
+    }
+    if (dividas.some((divida) => divida.status !== 'pendente')) {
+        throw new Error('Somente dívidas pendentes podem ser quitadas');
+    }
+    if (dividas.some((divida) => Number(divida.funcionario_id) !== contexto.funcionarioId)
+        || new Set(dividas.map((divida) => Number(divida.funcionario_id))).size !== 1) {
+        throw new Error('Todas as dívidas devem pertencer ao mesmo funcionário');
+    }
+
+    const [funcionarios] = await connection.query(
+        usuario.role === 'admin'
+            ? 'SELECT id FROM funcionarios WHERE id = ? AND ativo = TRUE FOR UPDATE'
+            : 'SELECT id FROM funcionarios WHERE id = ? AND usuario_id = ? AND ativo = TRUE FOR UPDATE',
+        usuario.role === 'admin'
+            ? [contexto.funcionarioId]
+            : [contexto.funcionarioId, usuario.id]
+    );
+    if (funcionarios.length === 0) {
+        throw new Error('Usuário sem permissão para quitar dívidas deste funcionário');
+    }
+
+    const [itensDividas] = await connection.query(
+        `SELECT codigo_barras, nome_produto, quantidade, preco_unitario, subtotal
+         FROM funcionario_divida_itens
+         WHERE divida_id IN (${placeholders})
+         ORDER BY id ASC`,
+        contexto.ids
+    );
+    if (itensDividas.length === 0) {
+        throw new Error('As dívidas selecionadas não possuem itens');
+    }
+
+    const itensEsperados = itensDividas.map((item) => {
+        const quantidade = Number(item.quantidade);
+        const preco = arredondarMoeda(Number(item.preco_unitario));
+        const subtotalPersistido = arredondarMoeda(Number(item.subtotal));
+        const subtotalReconstruido = arredondarMoeda(preco * quantidade);
+        if (Math.abs(subtotalPersistido - subtotalReconstruido) > TOLERANCIA_FECHAMENTO) {
+            throw new Error('Os itens persistidos da dívida possuem preço ou subtotal inválido');
+        }
+        return {
+            codigo: item.codigo_barras,
+            nome: item.nome_produto,
+            quantidade,
+            preco,
+            subtotal: subtotalReconstruido
+        };
+    });
+    const esperados = criarMapaItens(itensEsperados);
+    const recebidos = criarMapaItens(itens);
+    if (esperados.size !== recebidos.size) {
+        throw new Error('Os itens da venda não correspondem às dívidas selecionadas');
+    }
+    for (const [chave, esperado] of esperados) {
+        const recebido = recebidos.get(chave);
+        if (!recebido
+            || arredondarMoeda(recebido.quantidade) !== arredondarMoeda(esperado.quantidade)
+            || Math.abs(recebido.subtotal - esperado.subtotal) > TOLERANCIA_FECHAMENTO) {
+            throw new Error('Os itens da venda não correspondem às dívidas selecionadas');
+        }
+    }
+
+    const totalDividas = arredondarMoeda(itensDividas.reduce((soma, item) => soma + Number(item.subtotal), 0));
+    if (Math.abs(total - totalDividas) > TOLERANCIA_FECHAMENTO) {
+        throw new Error('O total da venda deve corresponder ao total das dívidas');
+    }
+
+}
+
+async function vincularEQuitarDividasNaVenda(connection, contexto, vendaId, usuarioId) {
+    if (!contexto) return;
+
+    const valores = contexto.ids.map((dividaId) => [vendaId, dividaId]);
+    await connection.query(
+        'INSERT INTO vendas_funcionario_dividas (venda_id, divida_id) VALUES ?',
+        [valores]
+    );
+    await connection.query(
+        `UPDATE funcionario_dividas
+         SET status = 'quitada', data_quitacao = NOW(), usuario_quitacao_id = ?
+         WHERE id IN (${contexto.ids.map(() => '?').join(', ')}) AND status = 'pendente'`,
+        [usuarioId, ...contexto.ids]
+    );
+}
+
+async function obterDividasVinculadas(connection, vendaId) {
+    const [dividas] = await connection.query(
+        `SELECT d.id, d.status
+         FROM vendas_funcionario_dividas vfd
+         INNER JOIN funcionario_dividas d ON d.id = vfd.divida_id
+         WHERE vfd.venda_id = ?
+         FOR UPDATE`,
+        [vendaId]
+    );
+    return dividas;
+}
+
+async function reabrirDividasVinculadas(connection, vendaId) {
+    const dividas = await obterDividasVinculadas(connection, vendaId);
+    if (dividas.length === 0) return [];
+
+    const ids = dividas.map((divida) => divida.id);
+    await connection.query(
+        `UPDATE funcionario_dividas
+         SET status = 'pendente', data_quitacao = NULL, usuario_quitacao_id = NULL
+         WHERE id IN (${ids.map(() => '?').join(', ')}) AND status = 'quitada'`,
+        ids
+    );
+    return ids;
+}
+
 // Finalizar venda
 router.post('/', requireAuth, async (req, res) => {
     const pool = getPool();
@@ -201,10 +371,49 @@ router.post('/', requireAuth, async (req, res) => {
         const formasPagamento = pagamentoNormalizado.formasPagamento;
         const troco = pagamentoNormalizado.trocoCalculado;
         const usuarioId = req.usuario?.id || null;
+        const contextoDividas = normalizarContextoDividas(req.body.dividas_funcionario);
         
         if (!itens || itens.length === 0) {
             throw new Error('Carrinho vazio');
         }
+
+        const [caixaAberto] = await connection.query(
+            'SELECT id FROM caixa_aberto LIMIT 1 FOR UPDATE'
+        );
+        if (caixaAberto.length === 0) {
+            throw new Error('Caixa fechado! Não é possível finalizar a venda.');
+        }
+
+        const [configuracoes] = await connection.query(
+            'SELECT permite_venda_estoque_zero FROM configuracoes WHERE id = 1 FOR UPDATE'
+        );
+        const permiteVendaEstoqueZero = configuracoes.length > 0
+            && Number(configuracoes[0].permite_venda_estoque_zero) === 1;
+        const quantidadesPorProduto = new Map();
+
+        for (const item of itens) {
+            const quantidade = Number(item.quantidade);
+            if (!Number.isFinite(quantidade) || quantidade <= 0) {
+                throw new Error(`Quantidade inválida para o produto ${item.codigo}`);
+            }
+
+            const [produtoRows] = await connection.query(
+                'SELECT id, estoque FROM produtos WHERE codigo_barras = ? FOR UPDATE',
+                [item.codigo]
+            );
+            if (produtoRows.length === 0) {
+                throw new Error(`Produto ${item.codigo} não encontrado`);
+            }
+
+            const produto = produtoRows[0];
+            const quantidadeAcumulada = Number(quantidadesPorProduto.get(produto.id) || 0) + quantidade;
+            if (!permiteVendaEstoqueZero && Number(produto.estoque) < quantidadeAcumulada) {
+                throw new Error(`Estoque insuficiente para o produto ${item.codigo}`);
+            }
+            quantidadesPorProduto.set(produto.id, quantidadeAcumulada);
+        }
+
+        await validarEQuitarDividasNaVenda(connection, contextoDividas, itens, total, req.usuario);
 
         // Inserir venda
         const [vendaResult] = await connection.query(
@@ -230,6 +439,8 @@ router.post('/', requireAuth, async (req, res) => {
         
         const vendaId = vendaResult.insertId;
 
+        await vincularEQuitarDividasNaVenda(connection, contextoDividas, vendaId, usuarioId);
+
         // Inserir formas de pagamento
         for (const pagamento of formasPagamento) {
             await connection.query(
@@ -242,7 +453,7 @@ router.post('/', requireAuth, async (req, res) => {
         for (const item of itens) {
             // Buscar ID e CUSTO do produto (para análise de lucratividade)
             const [produtoRows] = await connection.query(
-                'SELECT id, preco_custo FROM produtos WHERE codigo_barras = ?',
+                'SELECT id, preco_custo FROM produtos WHERE codigo_barras = ? FOR UPDATE',
                 [item.codigo]
             );
             
@@ -612,7 +823,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
         
         // Buscar venda
         const [venda] = await connection.query(
-            'SELECT * FROM vendas WHERE id = ? AND cancelado = FALSE',
+            'SELECT * FROM vendas WHERE id = ? AND cancelado = FALSE FOR UPDATE',
             [vendaId]
         );
         
@@ -621,6 +832,7 @@ router.delete('/:id', requireAuth, async (req, res) => {
         }
         
         const vendaData = venda[0];
+        await reabrirDividasVinculadas(connection, vendaId);
         
         // Verificar se o caixa ainda está aberto
         const [caixaAberto] = await connection.query(
@@ -713,6 +925,7 @@ router.put('/:id', requireAuth, async (req, res) => {
         
         const vendaId = req.params.id;
         const { formas_pagamento, motivo_edicao } = req.body;
+        const contextoDividas = normalizarContextoDividas(req.body.dividas_funcionario);
         const vendaNormalizada = normalizarVendaComDescontoManual(req.body);
         const {
             itens,
@@ -733,7 +946,7 @@ router.put('/:id', requireAuth, async (req, res) => {
         
         // Buscar venda original
         const [vendaOriginal] = await connection.query(
-            'SELECT * FROM vendas WHERE id = ? AND cancelado = FALSE',
+            'SELECT * FROM vendas WHERE id = ? AND cancelado = FALSE FOR UPDATE',
             [vendaId]
         );
         
@@ -749,6 +962,15 @@ router.put('/:id', requireAuth, async (req, res) => {
         }
 
         const vendaOriginalData = vendaOriginal[0];
+        const dividasOriginais = await obterDividasVinculadas(connection, vendaId);
+        const idsDividasOriginais = dividasOriginais.map((divida) => Number(divida.id));
+        if (idsDividasOriginais.length > 0
+            && (!contextoDividas
+                || contextoDividas.ids.length !== idsDividasOriginais.length
+                || contextoDividas.ids.some((id) => !idsDividasOriginais.includes(id)))) {
+            throw new Error('Venda de quitação deve reenviar as dívidas vinculadas para edição');
+        }
+        await reabrirDividasVinculadas(connection, vendaId);
         
         // 1. CANCELAR VENDA ORIGINAL (reverter estoque)
         const [itensOriginais] = await connection.query(
@@ -807,6 +1029,9 @@ router.put('/:id', requireAuth, async (req, res) => {
         );
         
         const novaVendaId = novaVendaResult.insertId;
+
+        await validarEQuitarDividasNaVenda(connection, contextoDividas, itens, total, req.usuario);
+        await vincularEQuitarDividasNaVenda(connection, contextoDividas, novaVendaId, req.usuario?.id || null);
         
         // Inserir formas de pagamento
         for (const pagamento of formasPagamento) {

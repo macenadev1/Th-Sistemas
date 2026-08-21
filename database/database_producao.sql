@@ -18,6 +18,7 @@ DROP TABLE IF EXISTS movimentacoes_caixa;
 DROP TABLE IF EXISTS fechamentos_caixa;
 DROP TABLE IF EXISTS formas_pagamento_venda;
 DROP TABLE IF EXISTS itens_venda;
+DROP TABLE IF EXISTS vendas_funcionario_dividas;
 DROP TABLE IF EXISTS vendas;
 DROP TABLE IF EXISTS funcionario_divida_itens;
 DROP TABLE IF EXISTS funcionario_dividas;
@@ -338,6 +339,17 @@ CREATE TABLE funcionario_divida_itens (
     FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL,
     INDEX idx_divida_id (divida_id),
     INDEX idx_codigo_barras (codigo_barras)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Vínculos das vendas que quitaram dívidas de funcionários
+CREATE TABLE vendas_funcionario_dividas (
+    venda_id INT NOT NULL,
+    divida_id INT NOT NULL,
+    data_vinculo TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (venda_id, divida_id),
+    FOREIGN KEY (venda_id) REFERENCES vendas(id) ON DELETE CASCADE,
+    FOREIGN KEY (divida_id) REFERENCES funcionario_dividas(id) ON DELETE RESTRICT,
+    INDEX idx_vfd_divida_id (divida_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- Tabela de folha de pagamento mensal

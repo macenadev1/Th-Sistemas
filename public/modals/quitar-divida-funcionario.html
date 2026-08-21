@@ -29,7 +29,18 @@
             </div>
 
             <div style="font-size: 13px; color: #666;">
-                Dica: para evitar mistura de vendas, lance uma dívida para o carrinho com o carrinho vazio.
+                Selecione dívidas pendentes de um único funcionário. O carrinho deve estar vazio.
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;background:#f8f9fa;border:1px solid #dee2e6;border-radius:8px;padding:10px;">
+                <label style="display:flex;align-items:center;gap:8px;font-weight:700;">
+                    <input id="selecionarTodasDividasFuncionario" type="checkbox" onchange="alternarTodasDividasFuncionario(this.checked)">
+                    Selecionar todas as pendentes exibidas
+                </label>
+                <div style="font-size:13px;color:#495057;">
+                    Selecionadas: <strong id="qtdDividasSelecionadas">0</strong> | Valor: <strong id="totalDividasSelecionadas">R$ 0,00</strong>
+                </div>
+                <button type="button" class="btn btn-success" onclick="lancarDividasSelecionadasNoCarrinho()">Lançar selecionadas no carrinho</button>
             </div>
 
             <div id="listaDividasFuncionariosPendentes" style="max-height: 420px; overflow-y: auto; border: 1px solid #eee; border-radius: 8px; padding: 10px;">

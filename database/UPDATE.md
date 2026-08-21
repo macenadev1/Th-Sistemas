@@ -2,6 +2,21 @@
 
 ## 📋 Histórico de Atualizações
 
+### ✅ Atualização 016: Vínculo entre Vendas e Dívidas de Funcionários (21/08/2026)
+**Descrição:** Persiste quais dívidas foram quitadas por cada venda para permitir reabertura precisa em cancelamentos e edições.
+
+**Tabela criada:**
+- `vendas_funcionario_dividas` - vínculo entre `vendas` e `funcionario_dividas`, sem reabrir dívidas de outros fluxos.
+
+**Como aplicar:**
+```bash
+mysql -u root -p BomboniereERP < database/016_vinculo_vendas_dividas_funcionarios.sql
+```
+
+**Regras:**
+- A quitação e o vínculo são gravados na mesma transação da venda.
+- Cancelamento e edição bloqueiam os vínculos com `FOR UPDATE` e reabrem somente as dívidas vinculadas.
+
 ### ✅ Atualização 014: Dívidas de Funcionários por Itens (21/07/2026)
 **Descrição:** Cria controle de dívidas de funcionários com itens detalhados (produto, quantidade e valor), incluindo fluxo de quitação no PDV e rastreio de usuário que registrou/quitou.
 

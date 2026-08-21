@@ -12,6 +12,19 @@ function arredondarMoeda(valor) {
     return Math.round((toNumero(valor) + Number.EPSILON) * 100) / 100;
 }
 
+function criarMapaItensQuitacao(itens) {
+    return itens.reduce((mapa, item) => {
+        const quantidade = Number(item.quantidade);
+        const preco = arredondarMoeda(Number(item.preco_unitario));
+        const chave = `${String(item.codigo_barras || '').trim()}|${String(item.nome_produto || '').trim()}|${preco.toFixed(2)}`;
+        const atual = mapa.get(chave) || { quantidade: 0, subtotal: 0 };
+        atual.quantidade += quantidade;
+        atual.subtotal = arredondarMoeda(atual.subtotal + arredondarMoeda(preco * quantidade));
+        mapa.set(chave, atual);
+        return mapa;
+    }, new Map());
+}
+
 function normalizarItensDivida(itens = []) {
     if (!Array.isArray(itens) || itens.length === 0) {
         throw new Error('Informe ao menos um item para registrar a dívida');
@@ -271,30 +284,47 @@ router.post('/:id/lancar-carrinho', requireAuth, async (req, res) => {
     const connection = await pool.getConnection();
 
     try {
+        const idsSolicitados = Array.from(new Set(
+            (Array.isArray(req.body?.ids) ? req.body.ids : [req.params.id])
+                .map(Number)
+                .filter((id) => Number.isInteger(id) && id > 0)
+        ));
+        if (idsSolicitados.length === 0) {
+            return res.status(400).json({ success: false, message: 'Informe ao menos uma dívida válida' });
+        }
+
         const funcionarioVinculadoId = await obterFuncionarioVinculadoId(connection, req.usuario);
         const whereEscopo = funcionarioVinculadoId ? ' AND d.funcionario_id = ?' : '';
-        const params = funcionarioVinculadoId ? [req.params.id, funcionarioVinculadoId] : [req.params.id];
+        const placeholders = idsSolicitados.map(() => '?').join(', ');
+        const params = funcionarioVinculadoId
+            ? [...idsSolicitados, funcionarioVinculadoId]
+            : idsSolicitados;
 
         const [dividas] = await connection.query(
             `SELECT d.id, d.status, d.funcionario_id, f.nome AS funcionario_nome
              FROM funcionario_dividas d
              INNER JOIN funcionarios f ON f.id = d.funcionario_id
-             WHERE d.id = ?${whereEscopo}
-             FOR UPDATE`,
+             WHERE d.id IN (${placeholders})${whereEscopo}
+             ORDER BY d.id ASC`,
             params
         );
 
-        if (dividas.length === 0) {
+        if (dividas.length !== idsSolicitados.length) {
             return res.status(404).json({ success: false, message: 'Dívida não encontrada' });
         }
 
-        const divida = dividas[0];
-        if (divida.status !== 'pendente') {
+        if (dividas.some((divida) => divida.status !== 'pendente')) {
             return res.status(400).json({ success: false, message: 'A dívida selecionada não está pendente' });
+        }
+
+        const funcionarioId = dividas[0].funcionario_id;
+        if (dividas.some((divida) => divida.funcionario_id !== funcionarioId)) {
+            return res.status(400).json({ success: false, message: 'Todas as dívidas devem pertencer ao mesmo funcionário' });
         }
 
         const [itens] = await connection.query(
             `SELECT
+                divida_id,
                 produto_id,
                 codigo_barras,
                 nome_produto,
@@ -302,9 +332,9 @@ router.post('/:id/lancar-carrinho', requireAuth, async (req, res) => {
                 preco_unitario,
                 subtotal
              FROM funcionario_divida_itens
-             WHERE divida_id = ?
+             WHERE divida_id IN (${placeholders})
              ORDER BY id ASC`,
-            [req.params.id]
+            idsSolicitados
         );
 
         if (itens.length === 0) {
@@ -315,9 +345,10 @@ router.post('/:id/lancar-carrinho', requireAuth, async (req, res) => {
             success: true,
             message: 'Itens lançados no carrinho. A dívida será quitada somente após finalizar a venda.',
             data: {
-                divida_id: Number(req.params.id),
-                funcionario_id: divida.funcionario_id,
-                funcionario_nome: divida.funcionario_nome,
+                ...(idsSolicitados.length === 1 ? { divida_id: idsSolicitados[0] } : {}),
+                divida_ids: idsSolicitados,
+                funcionario_id: funcionarioId,
+                funcionario_nome: dividas[0].funcionario_nome,
                 itens: itens.map((item) => ({
                     codigo: item.codigo_barras,
                     nome: item.nome_produto,
@@ -339,11 +370,19 @@ router.post('/:id/lancar-carrinho', requireAuth, async (req, res) => {
 });
 
 router.post('/:id/confirmar-pagamento', requireAuth, async (req, res) => {
+    return res.status(410).json({
+        success: false,
+        message: 'Rota descontinuada. Lance a dívida no carrinho e finalize pela rota de vendas.'
+    });
+
     const pool = getPool();
     const connection = await pool.getConnection();
 
     try {
         const vendaId = Number(req.body?.venda_id || 0);
+        if (!Number.isInteger(vendaId) || vendaId <= 0) {
+            return res.status(400).json({ success: false, message: 'Venda válida é obrigatória para quitar a dívida' });
+        }
         const funcionarioVinculadoId = await obterFuncionarioVinculadoId(connection, req.usuario);
         const whereEscopo = funcionarioVinculadoId ? ' AND funcionario_id = ?' : '';
         const params = funcionarioVinculadoId ? [req.params.id, funcionarioVinculadoId] : [req.params.id];
@@ -365,6 +404,46 @@ router.post('/:id/confirmar-pagamento', requireAuth, async (req, res) => {
 
         const divida = dividas[0];
 
+        const [vendas] = await connection.query(
+            'SELECT id, cancelado FROM vendas WHERE id = ? FOR UPDATE',
+            [vendaId]
+        );
+
+        if (vendas.length === 0 || vendas[0].cancelado) {
+            await connection.rollback();
+            return res.status(400).json({ success: false, message: 'Venda informada inválida para quitação da dívida' });
+        }
+
+        const [itensDivida] = await connection.query(
+            `SELECT codigo_barras, nome_produto, quantidade, preco_unitario, subtotal
+             FROM funcionario_divida_itens
+             WHERE divida_id = ?
+             ORDER BY id ASC`,
+            [req.params.id]
+        );
+        const [itensVenda] = await connection.query(
+            `SELECT codigo_barras, nome_produto, quantidade, preco_unitario, subtotal
+             FROM itens_venda
+             WHERE venda_id = ?
+             ORDER BY id ASC`,
+            [vendaId]
+        );
+        const mapaDivida = criarMapaItensQuitacao(itensDivida);
+        const mapaVenda = criarMapaItensQuitacao(itensVenda);
+        if (mapaDivida.size === 0 || mapaDivida.size !== mapaVenda.size) {
+            await connection.rollback();
+            return res.status(400).json({ success: false, message: 'Venda informada não corresponde aos itens da dívida' });
+        }
+        for (const [chave, esperado] of mapaDivida) {
+            const recebido = mapaVenda.get(chave);
+            if (!recebido
+                || recebido.quantidade !== esperado.quantidade
+                || Math.abs(recebido.subtotal - esperado.subtotal) > 0.01) {
+                await connection.rollback();
+                return res.status(400).json({ success: false, message: 'Venda informada não corresponde aos itens da dívida' });
+            }
+        }
+
         if (divida.status === 'cancelada') {
             await connection.rollback();
             return res.status(400).json({ success: false, message: 'Dívida cancelada não pode ser quitada' });
@@ -373,18 +452,6 @@ router.post('/:id/confirmar-pagamento', requireAuth, async (req, res) => {
         if (divida.status === 'quitada') {
             await connection.commit();
             return res.json({ success: true, message: 'Dívida já estava quitada' });
-        }
-
-        if (vendaId > 0) {
-            const [vendas] = await connection.query(
-                'SELECT id, cancelado FROM vendas WHERE id = ? FOR UPDATE',
-                [vendaId]
-            );
-
-            if (vendas.length === 0 || vendas[0].cancelado) {
-                await connection.rollback();
-                return res.status(400).json({ success: false, message: 'Venda informada inválida para quitação da dívida' });
-            }
         }
 
         await connection.query(
